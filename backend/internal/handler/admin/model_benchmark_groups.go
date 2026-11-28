@@ -111,7 +111,7 @@ func (h *ModelBenchmarkHandler) prepareGroupSchedule(c *gin.Context) bool {
 	if input.EvaluationMode == "" {
 		input.EvaluationMode = "responses"
 	}
-	if input.EvaluationMode != "responses" && input.EvaluationMode != "claude_code" {
+	if input.EvaluationMode != "responses" && input.EvaluationMode != "claude_code" && input.EvaluationMode != "gemini" {
 		response.BadRequest(c, "评测模式不受支持")
 		return false
 	}

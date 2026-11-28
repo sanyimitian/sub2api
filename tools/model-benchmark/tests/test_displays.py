@@ -23,6 +23,8 @@ class DisplayTests(Fixture):
         item = feed["items"][0]
         item["evaluation_mode"] = "claude_code"
         self.assertEqual(sanitize_feed(feed)[0]["results"][0]["evaluation_mode"], "claude_code")
+        item["evaluation_mode"] = "gemini"
+        self.assertEqual(sanitize_feed(feed)[0]["results"][0]["evaluation_mode"], "gemini")
         del item["evaluation_mode"]
         self.assertEqual(sanitize_feed(feed)[0]["results"][0]["evaluation_mode"], "responses")
         item["evaluation_mode"] = "unknown"

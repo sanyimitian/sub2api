@@ -1,5 +1,15 @@
 # 管理员模型能力评测
 
+Gemini 线路请选择 `gemini`（Gemini 原生）模式：直接调用
+`/v1beta/models/{model}:generateContent`，不经过 Responses → Anthropic 转换，
+不注入 `maxOutputTokens`。支持根地址、`/v1`、`/v1beta` 和代理路径前缀。
+Gemini 2.5 使用 `thinkingBudget`，3 及以上使用 `thinkingLevel`；
+3 Pro 的 medium 映射 high，xhigh 除 4 Neon/Hydrogen 外映射 high；
+带 `-high` 等档位后缀的上游别名由模型名决定强度。2.5 以前的模型保留默认行为。
+仅最终文本送评分器，思考 tokens 计入输出用量；原生请求与脱敏响应保存在逐题审计文件。
+`MAX_TOKENS` 和内容过滤仍标记为响应未完成，不把截断答案当成模型答错。
+升级需要同时更新应用（前后端）和 worker；旧任务“重新测试”保留原模式，切换协议请新建任务。
+
 评测模式默认为 `responses`（原有 Responses API）。手动测试和定时任务可选择
 `claude_code`：使用固定版本的官方 Claude Code 2.1.326，通过 Anthropic Messages
 接口执行，每题新建会话，禁用工具、搜索、MCP、技能及会话持久化；保留所选模型和

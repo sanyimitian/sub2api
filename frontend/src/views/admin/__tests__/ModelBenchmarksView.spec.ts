@@ -52,20 +52,20 @@ beforeEach(() => {
 })
 
 describe('administrator model benchmarks', () => {
-  it('submits Claude Code mode and labels its results without changing the default', async () => {
-    vi.mocked(benchmarks.list).mockResolvedValue({ items: [run({ evaluation_mode: 'claude_code' })], total: 1, page_size: 20 })
-    vi.mocked(benchmarks.create).mockResolvedValue(run({ status: 'queued', evaluation_mode: 'claude_code' }))
+  it.each(['claude_code', 'gemini'] as const)('submits %s mode and labels its results without changing the default', async mode => {
+    vi.mocked(benchmarks.list).mockResolvedValue({ items: [run({ evaluation_mode: mode })], total: 1, page_size: 20 })
+    vi.mocked(benchmarks.create).mockResolvedValue(run({ status: 'queued', evaluation_mode: mode }))
     const wrapper = render()
     await flushPromises()
     expect((wrapper.get('[name="evaluation_mode"]').element as HTMLSelectElement).value).toBe('responses')
-    expect(wrapper.get('[data-run-id="run-one"] [data-testid="evaluation-mode"]').text()).toBe('modelBenchmark.modes.claude_code')
+    expect(wrapper.get('[data-run-id="run-one"] [data-testid="evaluation-mode"]').text()).toBe(`modelBenchmark.modes.${mode}`)
     await wrapper.get('[name="base_url"]').setValue('https://example.com/v1')
     await wrapper.get('[name="api_key"]').setValue('fixture-secret')
     await wrapper.get('[name="model"]').setValue('claude-fable-5-2')
-    await wrapper.get('[name="evaluation_mode"]').setValue('claude_code')
+    await wrapper.get('[name="evaluation_mode"]').setValue(mode)
     await wrapper.get('[name="model"]').element.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushPromises()
-    expect(benchmarks.create).toHaveBeenCalledWith(expect.objectContaining({ evaluation_mode: 'claude_code', model: 'claude-fable-5-2' }), expect.any(AbortSignal))
+    expect(benchmarks.create).toHaveBeenCalledWith(expect.objectContaining({ evaluation_mode: mode, model: 'claude-fable-5-2' }), expect.any(AbortSignal))
   })
   it('converts an older schedule to a group target when edited', async () => {
     vi.mocked(benchmarks.schedules).mockResolvedValue({ items: [schedule()] })

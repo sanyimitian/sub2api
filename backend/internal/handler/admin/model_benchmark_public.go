@@ -232,7 +232,7 @@ func decodeBenchmarkPublicFeed(data []byte) (*benchmarkPublicFeed, error) {
 		if r.EvaluationMode == "" {
 			r.EvaluationMode = "responses"
 		}
-		if r.EvaluationMode != "responses" && r.EvaluationMode != "claude_code" {
+		if r.EvaluationMode != "responses" && r.EvaluationMode != "claude_code" && r.EvaluationMode != "gemini" {
 			return nil, invalid
 		}
 		if r.GroupID != nil {

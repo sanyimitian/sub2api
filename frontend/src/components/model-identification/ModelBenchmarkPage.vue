@@ -289,7 +289,7 @@ import IdentificationTabs from '@/components/model-identification/Identification
 import BenchmarkKeyPicker from '@/components/model-identification/BenchmarkKeyPicker.vue'
 import BenchmarkScheduleFields from '@/components/model-identification/BenchmarkScheduleFields.vue'
 import BenchmarkGroupTarget from './BenchmarkGroupTarget.vue'
-import type { ScheduleTarget } from '@/api/admin/model-benchmarks'
+import type { EvaluationMode, ScheduleTarget } from '@/api/admin/model-benchmarks'
 import BenchmarkDisplaySettings from '@/components/model-identification/BenchmarkDisplaySettings.vue'
 import BenchmarkBankSettings from '@/components/model-identification/BenchmarkBankSettings.vue'
 import BenchmarkResults from '@/components/model-identification/BenchmarkResults.vue'
@@ -322,7 +322,7 @@ const categories: Category[] = ['coding', 'math', 'reasoning']
 const codingDifficulties: CodingDifficulty[] = ['medium', 'hard']
 const codingCounts = reactive<CodingCounts>({ medium: 10, hard: 10 })
 const efforts: Effort[] = ['low', 'medium', 'high', 'xhigh']
-const form = reactive({ base_url: '', api_key: '', model: '', effort: 'medium' as Effort, evaluation_mode: 'responses' as 'responses' | 'claude_code' })
+const form = reactive({ base_url: '', api_key: '', model: '', effort: 'medium' as Effort, evaluation_mode: 'responses' as EvaluationMode })
 const showKeyPicker = ref(false)
 const selectedKeyName = ref('')
 const scheduledMode = ref(false)

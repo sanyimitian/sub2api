@@ -20,6 +20,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGoogleAPIKeyAuthBenchmarkGroupBinding(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	group := &service.Group{ID: 17, Status: service.StatusActive, Platform: service.PlatformGemini, Hydrated: true}
+	key := &service.APIKey{ID: 1, Key: "fixture-key", Status: service.StatusActive, GroupID: &group.ID, Group: group,
+		User: &service.User{ID: 1, Status: service.StatusActive}}
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	svc := service.NewAPIKeyService(fakeAPIKeyRepo{getByKey: func(context.Context, string) (*service.APIKey, error) {
+		return key, nil
+	}}, nil, nil, nil, nil, nil, cfg)
+	r := gin.New()
+	r.Use(APIKeyAuthGoogle(svc, cfg))
+	r.POST("/v1beta/models/gemini:generateContent", func(c *gin.Context) {
+		require.Empty(t, c.GetHeader("X-Sub2API-Benchmark-Group-ID"))
+		c.Status(http.StatusOK)
+	})
+	for _, tc := range []struct {
+		group  string
+		status int
+	}{{"", 200}, {"17", 200}, {"18", 409}, {"invalid", 409}} {
+		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini:generateContent", nil)
+		req.Header.Set("x-goog-api-key", key.Key)
+		if tc.group != "" {
+			req.Header.Set("X-Sub2API-Benchmark-Group-ID", tc.group)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, tc.status, w.Code, w.Body.String())
+		if tc.status == 409 {
+			require.Contains(t, w.Body.String(), "BENCHMARK_GROUP_CHANGED")
+		}
+	}
+}
+
 func TestGoogleAPIKeyAuthRejectsOversizedCredentialsBeforeLookup(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var calls atomic.Int32

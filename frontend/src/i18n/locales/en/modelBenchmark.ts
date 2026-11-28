@@ -1,6 +1,14 @@
 export default {
   evaluationMode: 'Evaluation mode',
-  modes: { responses: 'API (Responses)', claude_code: 'Claude Code (no tools)' },
+  modes: { responses: 'API (Responses)', claude_code: 'Claude Code (no tools)', gemini: 'Gemini native' },
+  modeGuide: {
+    title: 'Models use different protocols. Choose a mode supported by your endpoint:',
+    responses: 'GPT / OpenAI-compatible endpoints: choose “API (Responses)” when the Responses API is supported.',
+    gemini: 'Gemini endpoints: “Gemini native” is recommended and requires generateContent support.',
+    claude: 'Claude endpoints: choose “Claude Code (no tools)”; requires Anthropic Messages support.',
+    note: 'For proxies or custom models, check the provider’s supported protocol. A mismatch may cause failed requests or truncated answers.',
+  },
+  geminiHint: 'Uses Gemini generateContent without an extra output token cap. Enter the site root, /v1 or /v1beta URL. Model suffixes such as -high determine reasoning effort; otherwise the selected effort is mapped to the supported range.',
   claudeCodeHint: 'Uses official Claude Code with a fresh session per question and no tools or search. The client adds its own prompt; compare results within the same mode. Requires a Claude endpoint supporting Anthropic Messages.',
   group: 'Test group',
   browseGroups: 'Browse results by group',

@@ -66,7 +66,11 @@ class ResponsesClient:
         self.timeout = timeout
 
     def generate(self, base_url: str, key: str, payload: dict, *, group_id: int | None = None) -> dict:
-        u = urlsplit(normalize_url(base_url))
+        return self.post_json(normalize_url(base_url) + "/responses", key, payload, group_id=group_id)
+
+    def post_json(self, url: str, key: str, payload: dict, *, group_id: int | None = None,
+                  auth_header: str = "Authorization") -> dict:
+        u = urlsplit(url)
         port = u.port or (443 if u.scheme == "https" else 80)
         addresses = public_addresses(u.hostname, port, self.allow_private)
         # Connect to the validated IP directly; retain the original hostname for
@@ -103,11 +107,12 @@ class ResponsesClient:
             deadline.daemon = True
             deadline.start()
             headers = {
-                "Authorization": "Bearer " + key, "Content-Type": "application/json",
+                auth_header: "Bearer " + key if auth_header == "Authorization" else key,
+                "Content-Type": "application/json",
             }
             if group_id is not None:
                 headers["X-Sub2API-Benchmark-Group-ID"] = str(group_id)
-            conn.request("POST", u.path + "/responses", body=json.dumps(payload).encode(), headers=headers)
+            conn.request("POST", u.path, body=json.dumps(payload).encode(), headers=headers)
             response = conn.getresponse()
             if response.status != 200:
                 if group_id is not None and response.status == 409:

@@ -72,12 +72,16 @@ func TestModelBenchmarkGroupScheduleResolvesTargetOnServer(t *testing.T) {
 	require.Equal(t, 201, w.Code, w.Body.String())
 	require.Equal(t, "claude_code", received["evaluation_mode"])
 	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("POST", "/schedules", strings.NewReader(strings.TrimSuffix(base, "}")+`,"evaluation_mode":"gemini"}`)))
+	require.Equal(t, 201, w.Code, w.Body.String())
+	require.Equal(t, "gemini", received["evaluation_mode"])
+	w = httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("POST", "/schedules", strings.NewReader(strings.TrimSuffix(base, "}")+`,"evaluation_mode":"shell"}`)))
 	require.Equal(t, 400, w.Code)
 }
 
 func TestModelBenchmarkPublicEvaluationMode(t *testing.T) {
-	for _, mode := range []string{"", "responses", "claude_code", "unknown"} {
+	for _, mode := range []string{"", "responses", "claude_code", "gemini", "unknown"} {
 		fixture := benchmarkPublicFixture()
 		fixture["items"].([]any)[0].(map[string]any)["evaluation_mode"] = mode
 		body, err := json.Marshal(fixture)

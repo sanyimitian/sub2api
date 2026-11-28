@@ -1,6 +1,14 @@
 export default {
   evaluationMode: '评测模式',
-  modes: { responses: 'API（Responses）', claude_code: 'Claude Code（无工具）' },
+  modes: { responses: 'API（Responses）', claude_code: 'Claude Code（无工具）', gemini: 'Gemini 原生' },
+  modeGuide: {
+    title: '不同模型适用的协议不同，请按线路选择评测模式：',
+    responses: 'GPT / OpenAI 兼容线路：支持 Responses 接口时，选「API（Responses）」。',
+    gemini: 'Gemini 线路：推荐选「Gemini 原生」，需支持 generateContent 接口。',
+    claude: 'Claude 线路：选「Claude Code（无工具）」，需支持 Anthropic Messages 接口。',
+    note: '中转或自定义模型以服务商支持的协议为准。模式不匹配可能导致请求失败或答案被截断。',
+  },
+  geminiHint: '使用 Gemini generateContent 接口，不额外限制输出 tokens。地址可填站点根地址、/v1 或 /v1beta。带 -high 等档位后缀的模型由模型名决定推理强度；其他模型按支持范围映射所选强度。',
   claudeCodeHint: '使用官方 Claude Code，每题独立会话，禁用工具与搜索。客户端自带提示词，结果仅建议与相同模式比较；仅适用于支持 Anthropic Messages 的 Claude 线路。',
   group: '测试分组',
   browseGroups: '按分组浏览测试结果',

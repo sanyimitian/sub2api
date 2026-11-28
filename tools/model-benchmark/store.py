@@ -389,7 +389,7 @@ class Store:
     @staticmethod
     def validate_mode(data):
         mode = data.get("evaluation_mode", "responses")
-        if mode not in ("responses", "claude_code"):
+        if mode not in ("responses", "claude_code", "gemini"):
             raise Problem("评测模式不受支持")
         return mode
 

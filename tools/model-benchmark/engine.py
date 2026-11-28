@@ -15,6 +15,7 @@ from pathlib import Path
 from store import MAX_CONCURRENCY, Store
 from displays import Displays
 from claude_code import ClaudeCodeClient
+from gemini import GeminiClient, request_body as gemini_request_body
 from transport import RequestFailure, ResponsesClient
 
 INSTRUCTIONS = "You are a helpful assistant. Solve the task independently and follow the requested answer format."
@@ -106,9 +107,10 @@ class Grader:
 
 
 class Engine:
-    def __init__(self, store: Store, client: ResponsesClient, grader: Grader, claude_client=None):
+    def __init__(self, store: Store, client: ResponsesClient, grader: Grader, claude_client=None, gemini_client=None):
         self.store, self.client, self.grader = store, client, grader
         self.claude_client = claude_client or ClaudeCodeClient(getattr(client, "allow_private", False), getattr(client, "timeout", 600))
+        self.gemini_client = gemini_client or GeminiClient(getattr(client, "allow_private", False), getattr(client, "timeout", 600))
         self.stopping = threading.Event()
         self.available = threading.Event()
         self.available.set()
@@ -233,7 +235,8 @@ class Engine:
         payload = {"model": run["model"], "instructions": INSTRUCTIONS,
                    "input": [{"role": "user", "content": question["prompt"]}],
                    "reasoning": {"effort": run["effort"]}, "store": False}
-        client = self.claude_client if run.get("evaluation_mode") == "claude_code" else self.client
+        mode = run.get("evaluation_mode", "responses")
+        client = {"responses": self.client, "claude_code": self.claude_client, "gemini": self.gemini_client}[mode]
         data = None
         for attempt in range(3):
             if not self.wait_for_resources(run['id']):
@@ -263,7 +266,8 @@ class Engine:
             # or credentials are stored with these artifacts.
             artifacts = self.store.directory / "artifacts" / run["id"]
             artifacts.mkdir(parents=True, exist_ok=True, mode=0o700)
-            (artifacts / f"{index:03d}.json").write_text(json.dumps({"evaluation_mode": run.get("evaluation_mode", "responses"), "request": payload, "response": data}, ensure_ascii=False), encoding="utf-8")
+            artifact_request = gemini_request_body(payload) if mode == "gemini" else payload
+            (artifacts / f"{index:03d}.json").write_text(json.dumps({"evaluation_mode": mode, "request": artifact_request, "response": data}, ensure_ascii=False), encoding="utf-8")
             if data.get("client_version"):
                 result["client_version"] = data["client_version"]
             malformed_output = False

@@ -5,7 +5,7 @@ export type Category = 'coding' | 'math' | 'reasoning'
 export type Counts = Record<Category, number>
 export type CodingDifficulty = 'medium' | 'hard'
 export type CodingCounts = Record<CodingDifficulty, number>
-export type EvaluationMode = 'responses' | 'claude_code'
+export type EvaluationMode = 'responses' | 'claude_code' | 'gemini'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh'
 export type RunStatus = 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'interrupted'
 export interface Suite {
