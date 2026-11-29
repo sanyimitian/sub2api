@@ -344,6 +344,7 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
+	DrawingEnabled                      bool `json:"drawing_enabled"`
 	DefaultLanguage                     string
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool

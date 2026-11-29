@@ -70,6 +70,7 @@ type Handlers struct {
 	AvailableChannel    *AvailableChannelHandler
 	ModelPlaza          *ModelPlazaHandler
 	AsyncImage          *AsyncImageHandler
+	Drawing             *DrawingHandler
 	BatchImage          *BatchImageHandler
 	PublicTransit       *PublicTransitHandler
 	MCPOAuth            *MCPOAuthHandler

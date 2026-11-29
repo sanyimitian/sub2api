@@ -12,6 +12,15 @@ vi.mock('@/api/auth', () => ({
   getPublicSettings: vi.fn(),
 }))
 
+describe('FeatureFlags.drawing', () => {
+  it('shows drawing menus only for an enabled setting', () => {
+    expect(resolveFeatureFlag(null, FeatureFlags.drawing)).toBe(false)
+    expect(resolveFeatureFlag({}, FeatureFlags.drawing)).toBe(false)
+    expect(resolveFeatureFlag({ drawing_enabled: false }, FeatureFlags.drawing)).toBe(false)
+    expect(resolveFeatureFlag({ drawing_enabled: true }, FeatureFlags.drawing)).toBe(true)
+  })
+})
+
 describe('FeatureFlags.subscription', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

@@ -237,6 +237,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyChannelMonitorHideUserRanking,
 		SettingKeyAvailableChannelsEnabled,
 		SettingKeySubscriptionEnabled,
+		SettingKeyDrawingEnabled,
 		SettingKeyPublicTransitEnabled,
 		SettingKeyPublicTransitPageEnabled,
 		SettingKeyModelPlazaEnabled,
@@ -374,6 +375,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		PublicTransitPageEnabled: publicTransitPageEnabledFromSettings(settings),
 
 		SubscriptionEnabled: !isFalseSettingValue(settings[SettingKeySubscriptionEnabled]),
+		DrawingEnabled:      drawingEnabledFromSettings(settings),
 
 		ModelPlazaEnabled:       settings[SettingKeyModelPlazaEnabled] == "true",
 		ModelPlazaRequireAuth:   settings[SettingKeyModelPlazaRequireAuth] == "true",
@@ -567,6 +569,7 @@ func (s *SettingService) IsUserErrorViewAllowed(ctx context.Context) bool {
 // A unit test diffs this struct's JSON keys against dto.PublicSettings to catch
 // drift automatically (see setting_service_injection_test.go).
 type PublicSettingsInjectionPayload struct {
+	DrawingEnabled                      bool                     `json:"drawing_enabled"`
 	DefaultLanguage                     string                   `json:"default_language"`
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
@@ -734,6 +737,7 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		ChannelMonitorHideUserRanking:        settings.ChannelMonitorHideUserRanking,
 		AvailableChannelsEnabled:             settings.AvailableChannelsEnabled,
 		SubscriptionEnabled:                  settings.SubscriptionEnabled,
+		DrawingEnabled:                       settings.DrawingEnabled,
 		PublicTransitEnabled:                 settings.PublicTransitEnabled,
 		PublicTransitPageEnabled:             settings.PublicTransitPageEnabled,
 		ModelPlazaEnabled:                    settings.ModelPlazaEnabled,

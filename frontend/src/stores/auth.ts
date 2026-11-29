@@ -4,6 +4,7 @@
  */
 
 import { defineStore } from 'pinia'
+import { clearDrawingCache } from '@/utils/drawingCache'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
 import type {
@@ -89,6 +90,7 @@ export const useAuthStore = defineStore('auth', () => {
   let authSession = 0
 
   function invalidateUserRefresh(): void {
+    clearDrawingCache()
     authSession++
     userRefreshPromise = null
   }

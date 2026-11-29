@@ -11,8 +11,10 @@ import admin from './admin'
 import misc from './misc'
 import publicTransit from './publicTransit'
 import regionAccess from './regionAccess'
+import drawing from './drawing'
 
 export default {
+  drawing,
   regionAccess,
   modelBenchmark,
   modelIdentification,

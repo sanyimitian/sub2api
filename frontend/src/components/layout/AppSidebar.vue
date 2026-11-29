@@ -333,6 +333,14 @@ const KeyIcon = {
     )
 }
 
+const GalleryImageIcon = {
+  render: () => h('svg', { fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '1.5' }, [
+    h('rect', { x: 3, y: 3, width: 18, height: 18, rx: 3 }),
+    h('circle', { cx: 8, cy: 8, r: 1.5 }),
+    h('path', { d: 'm3 16 5-5 4 4 3-3 6 6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  ]),
+}
+
 const BatchImageIcon = {
   render: () =>
     h(
@@ -733,6 +741,7 @@ const flagChannelMonitor = makeSidebarFlag(FeatureFlags.channelMonitor)
 const flagPayment = makeSidebarFlag(FeatureFlags.payment)
 const flagAvailableChannels = makeSidebarFlag(FeatureFlags.availableChannels)
 const flagSubscription = makeSidebarFlag(FeatureFlags.subscription)
+const flagDrawing = makeSidebarFlag(FeatureFlags.drawing)
 
 // 购买入口文案随站点计费模式切换：仅充值 → 「充值」，仅订阅 → 「订阅」，否则「充值/订阅」。
 const purchaseNavLabel = computed(() => {
@@ -765,6 +774,8 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
   }
   items.push(
     { path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon },
+    { path: '/ai-drawing', label: t('drawing.title'), icon: BatchImageIcon, featureFlag: flagDrawing },
+    { path: '/my-gallery', label: t('drawing.gallery'), icon: GalleryImageIcon, featureFlag: flagDrawing },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },

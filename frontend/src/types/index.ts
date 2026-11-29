@@ -209,6 +209,8 @@ export interface LoginAgreementDocument {
 }
 
 export interface PublicSettings {
+  /** Controls both AI drawing and the personal gallery. */
+  drawing_enabled?: boolean
   default_language?: 'en' | 'zh'
   registration_enabled: boolean
   email_verify_enabled: boolean

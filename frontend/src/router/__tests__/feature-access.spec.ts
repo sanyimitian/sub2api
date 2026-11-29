@@ -27,6 +27,7 @@ const appStore = vi.hoisted(() => ({
     payment_enabled?: boolean
     risk_control_enabled?: boolean
     subscription_enabled?: boolean
+    drawing_enabled?: boolean
     custom_menu_items?: []
   },
   fetchPublicSettings: vi.fn(),
@@ -122,6 +123,18 @@ describe('feature route guard', () => {
     appStore.publicSettingsLoaded = false
     appStore.cachedPublicSettings = null
     appStore.fetchPublicSettings.mockReset()
+  })
+
+  it.each(['/ai-drawing', '/my-gallery'])('gates %s using the drawing setting', async path => {
+    const route = routerHarness.routes.find(r => r.path === path)!
+    expect(route.meta?.requiresDrawing).toBe(true)
+    appStore.publicSettingsLoaded = true
+    appStore.cachedPublicSettings = { drawing_enabled: false }
+    const blocked = runGuard(route.meta!, path); await blocked.navigation
+    expect(blocked.next).toHaveBeenCalledWith('/dashboard')
+    appStore.cachedPublicSettings = { drawing_enabled: true }
+    const allowed = runGuard(route.meta!, path); await allowed.navigation
+    expect(allowed.next).toHaveBeenCalledWith()
   })
 
   it('restricts model benchmark access to administrators', async () => {
