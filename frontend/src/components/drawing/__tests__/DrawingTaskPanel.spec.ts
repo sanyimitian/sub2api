@@ -13,6 +13,16 @@ beforeEach(() => { vi.useFakeTimers(); tasks.mockReset(); tasks.mockResolvedValu
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers() })
 
 describe('Drawing task panel', () => {
+  it('keeps polling the new filter while the initial request has not returned', async () => {
+    tasks.mockReturnValueOnce(new Promise(() => {}))
+    const view = await open()
+    tasks.mockResolvedValue({ items: [task('new', 10, 'processing')], next_before: 0 })
+    await view.get('select').setValue('processing'); await flushPromises()
+    expect(view.text()).toContain('Image new')
+    tasks.mockResolvedValue({ items: [], next_before: 0 })
+    await vi.advanceTimersByTimeAsync(5000); await flushPromises()
+    expect(view.findAll('.task-card')).toHaveLength(0)
+  })
   it('paginates across conversations and resets the cursor when filtering', async () => {
     tasks.mockResolvedValueOnce({ items: [task('a', 9)], next_before: 9 }).mockResolvedValueOnce({ items: [task('b', 8)], next_before: 0 })
     const view = await open()

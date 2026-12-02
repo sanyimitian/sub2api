@@ -3,6 +3,50 @@ import { cachedDrawingBlob, clearDrawingCache, drawingCacheScope, invalidateDraw
 
 beforeEach(() => { clearDrawingCache(); localStorage.setItem('auth_token', 'user-one') })
 describe('private drawing cache', () => {
+  it('does not let an invalidated request replace or remove a newer download', async () => {
+    let oldFinish!: (value: Blob) => void
+    let newFinish!: (value: Blob) => void
+    const old = cachedDrawingBlob('image:a:thumb', () => new Promise(resolve => { oldFinish = resolve })).catch(error => error)
+    invalidateDrawingCache(['image:a:'])
+    const fetch = vi.fn(() => new Promise<Blob>(resolve => { newFinish = resolve }))
+    const current = cachedDrawingBlob('image:a:thumb', fetch)
+    oldFinish(new Blob(['stale']))
+    expect(await old).toBeInstanceOf(Error)
+    expect(readDrawingCache('image:a:thumb')).toBeUndefined()
+    const shared = cachedDrawingBlob('image:a:thumb', fetch)
+    const image = new Blob(['current']); newFinish(image)
+    expect(await current).toBe(image)
+    expect(await shared).toBe(image)
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+  it('discards pending images when the entire cache is cleared without a token change', async () => {
+    let finish!: (value: Blob) => void
+    const pending = cachedDrawingBlob('image:a:thumb', () => new Promise(resolve => { finish = resolve })).catch(error => error)
+    clearDrawingCache()
+    finish(new Blob(['private']))
+    expect(await pending).toBeInstanceOf(Error)
+    expect(readDrawingCache('image:a:thumb')).toBeUndefined()
+  })
+  it('keeps unrelated in-flight downloads when another image is deleted', async () => {
+    let finishA!: (value: Blob) => void
+    const finishesB: Array<(value: Blob) => void> = []
+    const a = cachedDrawingBlob('image:a:thumb', () => new Promise(resolve => { finishA = resolve }))
+    const fetchB = vi.fn(() => new Promise<Blob>(resolve => { finishesB.push(resolve) }))
+    const b = cachedDrawingBlob('image:b:thumb', fetchB)
+    const outcomeA = a.catch(error => error)
+    const outcomeB = b.catch(error => error)
+    invalidateDrawingCache(['image:a:', 'gallery:', 'messages:'])
+    const again = cachedDrawingBlob('image:b:thumb', fetchB)
+    const outcomeAgain = again.catch(error => error)
+    const imageB = new Blob(['b'])
+    finishA(new Blob(['deleted'])); finishesB.forEach(finish => finish(imageB))
+    expect(await outcomeB).toBe(imageB)
+    expect(await outcomeAgain).toBe(imageB)
+    expect(fetchB).toHaveBeenCalledOnce()
+    expect(await outcomeA).toBeInstanceOf(Error)
+    expect(readDrawingCache('image:a:thumb')).toBeUndefined()
+    expect(readDrawingCache('image:b:thumb')).toBe(imageB)
+  })
   it('shares in-flight downloads and cached thumbnails across remounts', async () => {
     const fetch = vi.fn(async () => new Blob(['image']))
     const [first, second] = await Promise.all([cachedDrawingBlob('image:a:thumb', fetch), cachedDrawingBlob('image:a:thumb', fetch)])

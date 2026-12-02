@@ -39,7 +39,10 @@ export function writeDrawingCache<T>(key: string, value: T, scope = drawingCache
   return value
 }
 export function invalidateDrawingCache(prefixes: string[]) {
-  drawingCacheScope(); revision++; pending.clear()
+  drawingCacheScope(); revision++
+  for (const key of pending.keys()) {
+    if (prefixes.some(prefix => key.startsWith(prefix))) pending.delete(key)
+  }
   for (const [key, entry] of entries) {
     if (prefixes.some(prefix => key.startsWith(prefix))) { entries.delete(key); bytes -= entry.size }
   }
@@ -49,10 +52,12 @@ export async function cachedDrawingBlob(key: string, fetch: () => Promise<Blob>)
   if (cached) return cached
   const existing = pending.get(key)
   if (existing) return existing
-  const scope = drawingCacheScope()
-  const request = fetch().then(value => {
-    if (scope !== drawingCacheScope()) throw new Error('Drawing session changed')
-    return writeDrawingCache(key, value, scope)
+  const request: Promise<Blob> = fetch().then(value => {
+    drawingCacheScope()
+    // Account changes clear all pending entries; selective deletion only clears
+    // affected images. Other in-flight downloads can still finish normally.
+    if (pending.get(key) !== request) throw new Error('Drawing session changed')
+    return writeDrawingCache(key, value)
   })
   pending.set(key, request)
   try { return await request } finally { if (pending.get(key) === request) pending.delete(key) }

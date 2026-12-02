@@ -33,7 +33,7 @@
             <div class="welcome-chips"><span>1K · 2K · 4K</span><span>{{ t('drawing.edit') }}</span><span>{{ t('drawing.generate') }}</span></div>
           </div>
           <div v-else class="message-column">
-            <button v-if="hasOlder" type="button" class="text-button" @click="loadOlder">{{ t('drawing.older') }}</button>
+            <button v-if="hasOlder" type="button" class="text-button" :disabled="loadingOlder" @click="loadOlder">{{ t(loadingOlder ? 'drawing.loading' : 'drawing.older') }}</button>
             <article v-for="message in messages" :id="`drawing-message-${message.id}`" :key="message.id" class="message-turn">
               <div class="user-message"><p>{{ message.request.prompt }}</p><div v-if="message.assets.some(a => a.kind === 'reference')" class="reference-history"><button v-for="asset in message.assets.filter(a => a.kind === 'reference')" :key="asset.id" type="button" :aria-label="t('drawing.preview')" @click="preview = asset"><DrawingImage :asset="asset" /></button></div></div>
               <div class="assistant-message"><div class="message-model"><Icon name="sparkles" size="sm" /><span>{{ message.model }}</span><span class="muted">{{ message.request.options.resolution }} · {{ message.request.options.count }}</span></div>
@@ -119,6 +119,7 @@ const error = ref('')
 const loadingKeys = ref(true)
 const loadingModels = ref(false)
 const loadingMessages = ref(false)
+const loadingOlder = ref(false)
 const loadingConversations = ref(false)
 const creating = ref(false)
 const submitting = ref(false)
@@ -133,12 +134,14 @@ const fileInput = ref<HTMLInputElement>()
 let alive = true
 let modelSequence = 0
 let messageSequence = 0
+let olderSequence = 0
 let conversationSequence = 0
 let conversationOffset = conversations.value.length
 let refreshSequence = 0
 let storageSequence = 0
 let restorationSequence = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
+let pollingStarted = false
 let lastStorageCheck = 0
 let retryRequest: { signature: string; id: string } | null = null
 let modelsReady: Promise<void> = Promise.resolve()
@@ -151,7 +154,9 @@ const pending = computed(() => messages.value.some(message => message.status ===
 const storagePercent = computed(() => storage.value ? Math.min(100, (storage.value.used_bytes + storage.value.reserved_bytes) / storage.value.limit_bytes * 100) : 0)
 const insufficientSpace = computed(() => !!storage.value && storage.value.used_bytes + storage.value.reserved_bytes + options.count * storage.value.per_image_reservation_bytes + (mode.value === 'edit' ? uploads.value.reduce((sum, u) => sum + u.file.size, 0) : 0) > storage.value.limit_bytes)
 const invalidCustomRatio = computed(() => options.ratio === 'custom' && !validDrawingCustomRatio(options))
-const canSend = computed(() => !!prompt.value.trim() && !!keyId.value && !!effectiveModel.value && supportsDrawingOptions(effectiveModel.value, options) && !invalidCustomRatio.value && !!storage.value && !storage.value.generation_blocked && !insufficientSpace.value && !submitting.value && !pending.value && !restoring.value && !loadingModels.value && (mode.value !== 'edit' || uploads.value.length > 0))
+// An uncached history snapshot must settle before creating a task in that chat.
+// Otherwise its older result can hide a fast-completing task after submission.
+const canSend = computed(() => !!prompt.value.trim() && !!keyId.value && !!effectiveModel.value && supportsDrawingOptions(effectiveModel.value, options) && !invalidCustomRatio.value && !!storage.value && !storage.value.generation_blocked && !insufficientSpace.value && !submitting.value && !pending.value && !restoring.value && !loadingModels.value && !loadingMessages.value && (mode.value !== 'edit' || uploads.value.length > 0))
 const modelOptions = computed(() => [{ value: 'auto', label: t('drawing.auto') }, ...models.value.map(model => ({ value: model.id, label: model.id }))])
 const ratioOptions = computed(() => [
   { value: '1:1', label: t('drawing.square') }, { value: '3:2', label: t('drawing.landscape') }, { value: '2:3', label: t('drawing.portrait') },
@@ -216,28 +221,30 @@ function forgetConversation(id: string) {
   if (conversations.value.some(item => item.id === id)) conversationOffset = Math.max(0, conversationOffset - 1)
   conversations.value = conversations.value.filter(item => item.id !== id)
   if (selectedId.value === id) {
-    cancelRestoration(); messageSequence++; selectedId.value = ''; messages.value = []; hasOlder.value = false; loadingMessages.value = false
+    cancelRestoration(); messageSequence++; olderSequence++; loadingOlder.value = false; selectedId.value = ''; messages.value = []; hasOlder.value = false; loadingMessages.value = false
     writeDrawingCache('selectedConversation', '')
   }
 }
 async function selectConversation(id: string) {
   cancelRestoration()
+  olderSequence++; loadingOlder.value = false
   viewMode.value = 'conversation'
   const cached = readDrawingCache<DrawingMessage[]>(`messages:${id}:0`)
   selectedId.value = id; messages.value = cached || []; hasOlder.value = cached?.length === 100; showConversations.value = false
   writeDrawingCache('selectedConversation', id)
   const sequence = ++messageSequence
+  const refresh = ++refreshSequence
   const isCurrent = () => alive && selectedId.value === id && sequence === messageSequence
   loadingMessages.value = !cached
   if (cached) void scrollBottom()
   try {
     const result = await drawingAPI.messages(id)
     if (!isCurrent()) return false
-    messages.value = result; hasOlder.value = result.length === 100; await scrollBottom()
+    if (refresh === refreshSequence) { applyLatestMessages(result); await scrollBottom() }
     return isCurrent()
   }
   catch (e) {
-    if (isCurrent()) {
+    if (isCurrent() && refresh === refreshSequence) {
       error.value = drawingError(e)
       if ((e as { status?: number })?.status === 404) forgetConversation(id)
     }
@@ -270,32 +277,50 @@ async function deleteConversation(id: string) {
   catch (e) { error.value = drawingError(e) }
 }
 async function loadOlder() {
+  const before = messages.value[0]?.seq
+  if (loadingOlder.value || !hasOlder.value || !before) return false
   const id = selectedId.value
   const sequence = messageSequence
-  const isCurrent = () => alive && id === selectedId.value && sequence === messageSequence
-  try { const older = await drawingAPI.messages(id, messages.value[0]?.seq); if (isCurrent()) { const existing = new Set(messages.value.map(m => m.id)); messages.value = [...older.filter(m => !existing.has(m.id)), ...messages.value]; hasOlder.value = older.length === 100 } }
-  catch (e) { if (isCurrent()) error.value = drawingError(e) }
+  const olderRequest = ++olderSequence
+  loadingOlder.value = true
+  const isCurrent = () => alive && id === selectedId.value && sequence === messageSequence && before === messages.value[0]?.seq
+  try {
+    const older = await drawingAPI.messages(id, before)
+    // Polling may replace the entire visible window while this page is loading.
+    if (!isCurrent()) return false
+    const existing = new Set(messages.value.map(m => m.id))
+    messages.value = [...older.filter(m => !existing.has(m.id)), ...messages.value]
+    hasOlder.value = older.length === 100
+    return older.length > 0 && (messages.value[0]?.seq || before) < before
+  }
+  catch (e) { if (isCurrent()) error.value = drawingError(e); return false }
+  finally { if (olderRequest === olderSequence) loadingOlder.value = false }
+}
+function applyLatestMessages(updated: DrawingMessage[]) {
+  const first = updated[0]?.seq || Infinity
+  const updatedIDs = new Set(updated.map(message => message.id))
+  const retained = messages.value.filter(message => message.seq < first)
+  // Retain only contiguous history, without leaving stale processing rows behind.
+  const keepOlder = updated.length === 100 && messages.value.some(message => updatedIDs.has(message.id)) && !retained.some(message => message.status === 'processing')
+  messages.value = [...(keepOlder ? retained : []), ...updated]
+  if (!keepOlder) hasOlder.value = updated.length === 100
 }
 async function refreshCurrent() {
   const id = selectedId.value
   const sequence = messageSequence
-  const refresh = ++refreshSequence
+  const refreshMessages = !!id && !loadingMessages.value
+  const refresh = refreshMessages ? ++refreshSequence : refreshSequence
+  const isCurrent = () => alive && selectedId.value === id && sequence === messageSequence && refresh === refreshSequence
   const results = await Promise.allSettled([
     refreshStorage(),
-    id && !loadingMessages.value ? drawingAPI.messages(id).then(async updated => {
-      if (!alive || selectedId.value !== id || sequence !== messageSequence || refresh !== refreshSequence) return
+    refreshMessages ? drawingAPI.messages(id).then(async updated => {
+      if (!isCurrent()) return
       const atBottom = historyElement.value ? historyElement.value.scrollHeight - historyElement.value.scrollTop - historyElement.value.clientHeight < 120 : true
-      const first = updated[0]?.seq || Infinity
-      const updatedIDs = new Set(updated.map(message => message.id))
-      const retained = messages.value.filter(message => message.seq < first)
-      // An unseen gap cannot be filled by the older-page cursor. Also refresh old
-      // processing rows that have fallen outside the latest page after remote work.
-      const keepOlder = updated.length === 100 && messages.value.some(message => updatedIDs.has(message.id)) && !retained.some(message => message.status === 'processing')
-      messages.value = [...(keepOlder ? retained : []), ...updated]
-      if (!keepOlder) hasOlder.value = updated.length === 100
+      applyLatestMessages(updated)
       if (atBottom) await scrollBottom()
     }).catch(e => {
-      if (alive && selectedId.value === id && sequence === messageSequence && refresh === refreshSequence && (e as { status?: number })?.status === 404) forgetConversation(id)
+      if (!isCurrent()) return
+      if ((e as { status?: number })?.status === 404) forgetConversation(id)
       throw e
     }) : Promise.resolve(),
   ])
@@ -316,6 +341,12 @@ async function poll() {
   }
   if (alive) pollTimer = setTimeout(poll, 4000)
 }
+function startPolling() {
+  if (!alive || pollingStarted) return
+  pollingStarted = true
+  clearTimeout(pollTimer)
+  void poll()
+}
 function addUploads(event: Event) {
   if (restoring.value) return
   const input = event.target as HTMLInputElement
@@ -329,6 +360,8 @@ function cancelRestoration() { restorationSequence++; restoring.value = false }
 function draftSignature() { return JSON.stringify([prompt.value, mode.value, keyId.value, options, uploads.value.map(upload => upload.url)]) }
 async function reuseMessage(message: DrawingMessage) {
   if (restoring.value || loadingKeys.value || loadingModels.value) return
+  // Explicit reuse starts a new attempt, unlike retransmitting a lost response.
+  retryRequest = null
   restoring.value = true; error.value = ''; viewMode.value = 'conversation'
   const restoration = ++restorationSequence
   const conversation = selectedId.value
@@ -380,12 +413,9 @@ async function openTask(task: DrawingTask, reuse = false) {
     while (!messages.value.some(message => message.id === task.id) && hasOlder.value) {
       const before = messages.value[0]?.seq
       if (!before || before <= task.seq) break
-      const older = await drawingAPI.messages(task.request.conversation_id, before)
+      const loadedOlder = await loadOlder()
       if (!alive || selectedId.value !== task.request.conversation_id || sequence !== messageSequence) return
-      const existing = new Set(messages.value.map(message => message.id))
-      messages.value = [...older.filter(message => !existing.has(message.id)), ...messages.value].sort((a, b) => a.seq - b.seq)
-      hasOlder.value = older.length === 100
-      if (!older.length || older[0].seq >= before) break
+      if (!loadedOlder) break
     }
     await nextTick(); document.getElementById(`drawing-message-${task.id}`)?.scrollIntoView({ block: 'center' })
   } catch (e) { error.value = drawingError(e) }
@@ -441,18 +471,20 @@ async function loadKeys() {
   } catch (e) { error.value = drawingError(e) } finally { loadingKeys.value = false }
 }
 onMounted(async () => {
+  // Slow or superseded startup requests must not prevent task-status updates.
+  pollTimer = setTimeout(startPolling, 4000)
   // History starts immediately, independently of key/model and quota requests.
   const history = selectedId.value ? selectConversation(selectedId.value) : Promise.resolve()
   const results = await Promise.allSettled([loadKeys(), history, refreshStorage(), loadConversations().then(async () => {
     if (!alive) return
     if (!selectedId.value) {
       if (conversations.value[0]) await selectConversation(conversations.value[0].id)
-      else { selectedId.value = ''; messages.value = []; loadingMessages.value = false; messageSequence++ }
+      else { selectedId.value = ''; messages.value = []; loadingMessages.value = false }
     }
   })])
   for (const result of results) if (result.status === 'rejected') error.value = drawingError(result.reason)
   if (!alive) return
-  void poll()
+  startPolling()
 })
 onBeforeUnmount(() => { alive = false; clearTimeout(pollTimer); uploads.value.forEach(u => URL.revokeObjectURL(u.url)) })
 </script>

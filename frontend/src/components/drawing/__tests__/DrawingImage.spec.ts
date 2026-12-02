@@ -12,6 +12,18 @@ beforeEach(() => {
 })
 afterEach(() => { clearDrawingCache(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 describe('DrawingImage', () => {
+  it('retries a failed image when the containing list is refreshed', async () => {
+    const request = vi.spyOn(drawingAPI, 'image').mockRejectedValueOnce(new Error('Temporary network failure'))
+      .mockResolvedValueOnce(new Blob(['recovered']))
+    const view = mount(DrawingImage, { props: { asset, full: true } })
+    await flushPromises()
+    expect(view.text()).toContain('drawing.imageMissing')
+    await view.setProps({ asset: { ...asset } }); await flushPromises()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(view.find('img').exists()).toBe(true)
+    expect(view.text()).not.toContain('drawing.imageMissing')
+    view.unmount()
+  })
   it('renders cached thumbnails immediately without waiting for visibility or downloading', () => {
     writeDrawingCache('image:image-1:thumb', new Blob(['thumbnail']))
     const request = vi.spyOn(drawingAPI, 'image')

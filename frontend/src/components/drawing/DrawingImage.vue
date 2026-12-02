@@ -6,7 +6,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { drawingAPI, type DrawingAsset } from '@/api/drawing'
 import { readDrawingCache } from '@/utils/drawingCache'
@@ -27,7 +27,11 @@ async function load() {
     const blob = await drawingAPI.image(props.asset.id, !props.full)
     if (alive) src.value = URL.createObjectURL(blob)
   } catch { if (alive) error.value = true }
+  finally { loading = false }
 }
+watch(() => props.asset, () => {
+  if (error.value) { error.value = false; void load() }
+})
 onMounted(() => {
   if (src.value) return
   if (props.full || !('IntersectionObserver' in window)) { void load(); return }

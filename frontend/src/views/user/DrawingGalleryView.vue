@@ -35,20 +35,30 @@ const loading = ref(false)
 const deleting = ref(false)
 const hasMore = ref(false)
 let sequence = 0
+let galleryOffset = assets.value.length
 let alive = true
 const filters = computed(() => [{ value: '', label: t('drawing.all') }, { value: 'generated', label: t('drawing.generated') }, { value: 'reference', label: t('drawing.references') }])
 const allSelected = computed(() => !!assets.value.length && assets.value.every(asset => selected.value.has(asset.id)))
 function toggle(id: string) { const next = new Set(selected.value); if (next.has(id)) next.delete(id); else next.add(id); selected.value = next }
 function toggleAll() { selected.value = allSelected.value ? new Set() : new Set(assets.value.map(asset => asset.id)) }
-function setKind(value: string) { kind.value = value; assets.value = readDrawingCache(`gallery:${value}:0`) || []; selected.value = new Set(); void load(false) }
+function setKind(value: string) {
+  kind.value = value; assets.value = readDrawingCache(`gallery:${value}:0`) || []
+  galleryOffset = assets.value.length; hasMore.value = assets.value.length === 60
+  selected.value = new Set(); void load(false)
+}
 async function load(append: boolean) {
+  if (append && loading.value) return
   const current = ++sequence
+  const offset = append ? galleryOffset : 0
   loading.value = true; error.value = ''
   try {
     const results = await Promise.allSettled([
-      drawingAPI.gallery(append ? assets.value.length : 0, kind.value).then(items => {
+      drawingAPI.gallery(offset, kind.value).then(items => {
         if (current !== sequence) return
-        assets.value = append ? [...assets.value, ...items] : items; hasMore.value = items.length === 60
+        const unique = new Map((append ? assets.value : []).map(asset => [asset.id, asset]))
+        items.forEach(asset => unique.set(asset.id, asset))
+        assets.value = [...unique.values()]; hasMore.value = items.length === 60
+        galleryOffset = offset + items.length
         if (!append) selected.value = new Set()
       }),
       drawingAPI.storage().then(usage => { if (current === sequence) storage.value = usage }),
@@ -69,6 +79,7 @@ async function deleteSelected() {
       // Commit each successful batch to the UI even if a later batch fails.
       sequence++; loading.value = false
       const removed = new Set(batch)
+      galleryOffset = Math.max(0, galleryOffset - assets.value.filter(asset => removed.has(asset.id)).length)
       assets.value = assets.value.filter(asset => !removed.has(asset.id))
       selected.value = new Set([...selected.value].filter(id => !removed.has(id)))
       if (preview.value && removed.has(preview.value.id)) preview.value = null

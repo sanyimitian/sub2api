@@ -102,7 +102,7 @@ async function poll() {
   if (autoRefresh.value && !loading.value && document.visibilityState !== 'hidden') await reload()
   if (alive) timer = setTimeout(poll, 5000)
 }
-onMounted(async () => { await reload(); if (alive) timer = setTimeout(poll, 5000) })
+onMounted(() => { void reload(); timer = setTimeout(poll, 5000) })
 onBeforeUnmount(() => { alive = false; sequence++; clearTimeout(timer) })
 </script>
 

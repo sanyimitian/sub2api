@@ -34,9 +34,18 @@ export interface DrawingStorage { used_bytes: number; reserved_bytes: number; li
 export type DrawingTaskStatus = '' | DrawingMessage['status']
 export interface DrawingTask extends DrawingMessage { conversation_title: string }
 export interface DrawingTaskPage { items: DrawingTask[]; next_before: number }
+const latestCacheRequests = new Map<string, symbol>()
 async function remember<T>(key: string, fetch: () => Promise<T>): Promise<T> {
   const scope = drawingCacheScope()
-  return writeDrawingCache(key, await fetch(), scope)
+  const request = Symbol()
+  latestCacheRequests.set(key, request)
+  try {
+    const result = await fetch()
+    if (latestCacheRequests.get(key) === request) writeDrawingCache(key, result, scope)
+    return result
+  } finally {
+    if (latestCacheRequests.get(key) === request) latestCacheRequests.delete(key)
+  }
 }
 export const drawingAPI = {
   conversations: (offset = 0) => remember(`conversations:${offset}`, async () => (await apiClient.get<DrawingConversation[]>('/drawing/conversations', { params: { offset } })).data),
