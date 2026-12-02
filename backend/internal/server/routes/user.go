@@ -40,6 +40,7 @@ func RegisterUserRoutes(
 		drawing.POST("/conversations", h.Drawing.Conversations)
 		drawing.DELETE("/conversations/:id", h.Drawing.DeleteConversation)
 		drawing.GET("/conversations/:id/messages", h.Drawing.Messages)
+		drawing.GET("/tasks", h.Drawing.Tasks)
 		drawing.GET("/models", h.Drawing.Models)
 		drawing.GET("/storage", h.Drawing.Usage)
 		drawing.POST("/generate", h.Drawing.Submit)

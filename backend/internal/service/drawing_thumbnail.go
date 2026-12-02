@@ -110,10 +110,7 @@ func (s *DrawingService) Thumbnail(ctx context.Context, user int64, id string) (
 }
 
 func makeDrawingThumbnail(raw []byte) ([]byte, error) {
-	if _, err := ParseDrawingImage(raw, DrawingMaxImageBytes); err != nil {
-		return nil, err
-	}
-	src, _, err := image.Decode(bytes.NewReader(raw))
+	_, src, err := decodeDrawingImage(raw, DrawingMaxImageBytes)
 	if err != nil {
 		return nil, err
 	}

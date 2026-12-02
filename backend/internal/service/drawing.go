@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +44,8 @@ type DrawingOptions struct {
 	Count        int    `json:"count"`
 	CustomWidth  int    `json:"custom_width"`
 	CustomHeight int    `json:"custom_height"`
+	OutputFormat string `json:"output_format,omitempty"`
+	Background   string `json:"background,omitempty"`
 }
 
 type DrawingRequest struct {
@@ -79,6 +83,19 @@ func (r *DrawingRequest) Validate() error {
 	}
 	if o.Quality != "auto" && o.Quality != "high" && o.Quality != "medium" && o.Quality != "low" {
 		return fmt.Errorf("无效的图片质量")
+	}
+	switch o.OutputFormat {
+	case "", "png", "jpeg", "webp":
+	default:
+		return fmt.Errorf("图片格式必须为 PNG、JPEG 或 WebP")
+	}
+	switch o.Background {
+	case "", "auto", "opaque", "transparent":
+	default:
+		return fmt.Errorf("无效的图片背景")
+	}
+	if o.Background == "transparent" && o.OutputFormat == "jpeg" {
+		return fmt.Errorf("透明背景请选择 PNG 或 WebP 格式")
 	}
 	switch o.Ratio {
 	case "auto", "1:1", "3:2", "2:3", "7:4", "4:7":
@@ -219,18 +236,21 @@ func (s *DrawingService) cleanupFiles(ctx context.Context, user int64) error {
 	if err != nil {
 		return err
 	}
+	var cleanupErr error
 	for _, id := range ids {
 		if _, err = uuid.Parse(id); err != nil {
-			return err
+			cleanupErr = errors.Join(cleanupErr, err)
+			continue
 		}
 		if err = os.Remove(filepath.Join(s.dir, id)); err != nil && !os.IsNotExist(err) {
-			return err
+			cleanupErr = errors.Join(cleanupErr, err)
+			continue
 		}
 		if _, err = s.db.ExecContext(ctx, `DELETE FROM drawing_file_deletions WHERE id=$1`, id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return cleanupErr
 }
 func (s *DrawingService) QuotaMB(ctx context.Context) (int64, error) {
 	value, err := s.settings.GetValue(ctx, drawingQuotaKey)
@@ -321,7 +341,7 @@ func (s *DrawingService) Messages(ctx context.Context, user int64, id string, be
 	if !exists {
 		return nil, ErrDrawingNotFound
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,seq,request,model,CASE WHEN status='processing' AND expires_at<=NOW() THEN 'failed' ELSE status END,CASE WHEN status='processing' AND expires_at<=NOW() THEN '生成超时，请重试' ELSE error END,created_at,COALESCE((SELECT jsonb_agg(to_jsonb(a)-'user_id' ORDER BY a.created_at,a.id) FROM drawing_assets a WHERE a.user_id=$1 AND a.message_id=m.id),'[]'::jsonb) FROM drawing_messages m WHERE user_id=$1 AND conversation_id=$2 AND ($3::bigint=0 OR seq<$3) ORDER BY seq DESC LIMIT 100`, user, id, before)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,seq,request,model,CASE WHEN status='processing' AND expires_at<=NOW() THEN 'failed' ELSE status END,CASE WHEN status='processing' AND expires_at<=NOW() THEN '生成超时，请重试' ELSE error END,created_at,COALESCE((SELECT jsonb_agg(to_jsonb(a)-'user_id' ORDER BY a.created_at,a.position,a.id) FROM drawing_assets a WHERE a.user_id=$1 AND a.message_id=m.id),'[]'::jsonb) FROM drawing_messages m WHERE user_id=$1 AND conversation_id=$2 AND ($3::bigint=0 OR seq<$3) ORDER BY seq DESC LIMIT 100`, user, id, before)
 	if err != nil {
 		return nil, err
 	}
@@ -435,6 +455,19 @@ func (s *DrawingService) DeleteAssets(ctx context.Context, user int64, ids []str
 	return nil
 }
 
+type storedDrawingRequest struct {
+	DrawingRequest
+	ReferenceHashes []string `json:"reference_hashes,omitempty"`
+}
+
+func drawingReferenceHashes(refs []DrawingImage) []string {
+	var hashes []string
+	for _, ref := range refs {
+		hashes = append(hashes, fmt.Sprintf("%x", sha256.Sum256(ref.Data)))
+	}
+	return hashes
+}
+
 // Reserve serializes admission per user, deduplicates retries, and reserves the
 // maximum accepted output bytes before making any billable upstream request.
 func (s *DrawingService) Reserve(ctx context.Context, user int64, r DrawingRequest, model string, refs []DrawingImage) (bool, error) {
@@ -453,9 +486,12 @@ func (s *DrawingService) Reserve(ctx context.Context, user int64, r DrawingReque
 	var old []byte
 	err = tx.QueryRowContext(ctx, `SELECT request FROM drawing_messages WHERE id=$1 AND user_id=$2`, r.ID, user).Scan(&old)
 	if err == nil {
-		var prior DrawingRequest
-		_ = json.Unmarshal(old, &prior)
-		if prior != r {
+		var prior storedDrawingRequest
+		if err := json.Unmarshal(old, &prior); err != nil {
+			return false, err
+		}
+		// Old requests have no hashes; new edit retries must match bytes and order.
+		if prior.DrawingRequest != r || (prior.ReferenceHashes != nil && !slices.Equal(prior.ReferenceHashes, drawingReferenceHashes(refs))) {
 			return false, infraerrors.New(409, "DRAWING_REQUEST_CONFLICT", "请求编号已用于其他内容")
 		}
 		return false, nil
@@ -488,7 +524,7 @@ func (s *DrawingService) Reserve(ctx context.Context, user int64, r DrawingReque
 	if used+needed > quota<<20 {
 		return false, ErrDrawingFull
 	}
-	raw, err := json.Marshal(r)
+	raw, err := json.Marshal(storedDrawingRequest{DrawingRequest: r, ReferenceHashes: drawingReferenceHashes(refs)})
 	if err != nil {
 		return false, err
 	}
@@ -504,8 +540,8 @@ func (s *DrawingService) Reserve(ctx context.Context, user int64, r DrawingReque
 			}
 		}
 	}()
-	for _, ref := range refs {
-		f, e := s.insertAsset(ctx, tx, user, r.ID, "reference", r.Prompt, model, ref)
+	for position, ref := range refs {
+		f, e := s.insertAsset(ctx, tx, user, r.ID, "reference", r.Prompt, model, ref, position)
 		if e != nil {
 			return false, e
 		}
@@ -525,7 +561,7 @@ func (s *DrawingService) Reserve(ctx context.Context, user int64, r DrawingReque
 	committed = true
 	return true, nil
 }
-func (s *DrawingService) insertAsset(ctx context.Context, tx *sql.Tx, user int64, msg, kind, prompt, model string, img DrawingImage) (string, error) {
+func (s *DrawingService) insertAsset(ctx context.Context, tx *sql.Tx, user int64, msg, kind, prompt, model string, img DrawingImage, position int) (string, error) {
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return "", err
 	}
@@ -535,7 +571,7 @@ func (s *DrawingService) insertAsset(ctx context.Context, tx *sql.Tx, user int64
 		_ = os.Remove(path)
 		return "", err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO drawing_assets(id,user_id,message_id,kind,content_type,byte_size,width,height,prompt,model) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, user, msg, kind, img.ContentType, len(img.Data), img.Width, img.Height, prompt, model)
+	_, err := tx.ExecContext(ctx, `INSERT INTO drawing_assets(id,user_id,message_id,kind,content_type,byte_size,width,height,prompt,model,position) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, user, msg, kind, img.ContentType, len(img.Data), img.Width, img.Height, prompt, model, position)
 	if err != nil {
 		_ = os.Remove(path)
 		return "", err
@@ -575,8 +611,8 @@ func (s *DrawingService) Complete(ctx context.Context, user int64, r DrawingRequ
 			}
 		}
 	}()
-	for _, img := range images {
-		f, e := s.insertAsset(ctx, tx, user, r.ID, "generated", r.Prompt, model, img)
+	for position, img := range images {
+		f, e := s.insertAsset(ctx, tx, user, r.ID, "generated", r.Prompt, model, img, position)
 		if e != nil {
 			return e
 		}
@@ -604,21 +640,35 @@ func (s *DrawingService) Fail(ctx context.Context, user int64, id, message strin
 	return err
 }
 
+// Bound full raster decoding independently of upload/request concurrency.
+var drawingDecodeSlots = make(chan struct{}, 2)
+
 func ParseDrawingImage(data []byte, limit int64) (DrawingImage, error) {
+	img, _, err := decodeDrawingImage(data, limit)
+	return img, err
+}
+
+func decodeDrawingImage(data []byte, limit int64) (DrawingImage, image.Image, error) {
 	if len(data) == 0 || int64(len(data)) > limit {
-		return DrawingImage{}, fmt.Errorf("图片超过大小限制")
+		return DrawingImage{}, nil, fmt.Errorf("图片超过大小限制")
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return DrawingImage{}, fmt.Errorf("仅支持 PNG、JPEG、WebP 图片")
+		return DrawingImage{}, nil, fmt.Errorf("仅支持 PNG、JPEG、WebP 图片")
 	}
 	if format != "png" && format != "jpeg" && format != "webp" {
-		return DrawingImage{}, fmt.Errorf("仅支持 PNG、JPEG、WebP 图片")
+		return DrawingImage{}, nil, fmt.Errorf("仅支持 PNG、JPEG、WebP 图片")
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 64*1024*1024 {
-		return DrawingImage{}, fmt.Errorf("图片尺寸超出限制")
+		return DrawingImage{}, nil, fmt.Errorf("图片尺寸超出限制")
 	}
-	return DrawingImage{Data: data, ContentType: "image/" + format, Width: cfg.Width, Height: cfg.Height}, nil
+	drawingDecodeSlots <- struct{}{}
+	defer func() { <-drawingDecodeSlots }()
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return DrawingImage{}, nil, fmt.Errorf("图片内容损坏或不完整")
+	}
+	return DrawingImage{Data: data, ContentType: "image/" + format, Width: cfg.Width, Height: cfg.Height}, decoded, nil
 }
 func DecodeDrawingResults(ctx context.Context, raw []byte, maxCount int) ([]DrawingImage, error) {
 	var body struct {
@@ -637,44 +687,62 @@ func DecodeDrawingResults(ctx context.Context, raw []byte, maxCount int) ([]Draw
 		return nil, fmt.Errorf("上游未返回有效的图片结果")
 	}
 	out := []DrawingImage{}
+	attempts := 0
+	var resultErr error
+	recordError := func(err error) {
+		if resultErr == nil {
+			resultErr = err
+		}
+	}
 	u := NewImageResultUploader(nil, "", DrawingMaxImageBytes, nil)
 	for _, item := range body.Data {
-		if len(out) >= maxCount {
-			return nil, fmt.Errorf("上游返回过多图片")
+		if attempts >= maxCount {
+			return out, fmt.Errorf("上游返回过多图片")
 		}
+		attempts++
 		if len(item["b64_json"]) > int(DrawingMaxImageBytes*4/3+8) {
-			return nil, fmt.Errorf("上游图片超过大小限制")
+			recordError(fmt.Errorf("上游图片超过大小限制"))
+			continue
 		}
 		data, _, err := u.fetchImageBytes(ctx, item)
 		if err != nil {
-			return nil, err
+			recordError(err)
+			continue
 		}
 		img, err := ParseDrawingImage(data, DrawingMaxImageBytes)
 		if err != nil {
-			return nil, err
+			recordError(err)
+			continue
 		}
 		out = append(out, img)
 	}
 	for _, c := range body.Candidates {
 		for _, p := range c.Content.Parts {
 			if p.InlineData != nil {
-				if len(out) >= maxCount || len(p.InlineData.Data) > int(DrawingMaxImageBytes*4/3+4) {
-					return nil, fmt.Errorf("上游图片结果超出限制")
+				if attempts >= maxCount {
+					return out, fmt.Errorf("上游返回过多图片")
+				}
+				attempts++
+				if len(p.InlineData.Data) > int(DrawingMaxImageBytes*4/3+4) {
+					recordError(fmt.Errorf("上游图片超过大小限制"))
+					continue
 				}
 				data, err := base64.StdEncoding.DecodeString(p.InlineData.Data)
 				if err != nil {
-					return nil, err
+					recordError(err)
+					continue
 				}
 				img, err := ParseDrawingImage(data, DrawingMaxImageBytes)
 				if err != nil {
-					return nil, err
+					recordError(err)
+					continue
 				}
 				out = append(out, img)
 			}
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && resultErr == nil {
 		return nil, fmt.Errorf("上游未生成图片，请调整提示词后重试")
 	}
-	return out, nil
+	return out, resultErr
 }

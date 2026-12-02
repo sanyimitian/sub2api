@@ -9,6 +9,21 @@ vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } })
 enableAutoUnmount(afterEach)
 
 describe('selectors disabled while open', () => {
+  it('ignores late option clicks after becoming disabled', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(Select, {
+        attachTo: document.body,
+        props: { modelValue: 1, options: [{ value: 1, label: 'One' }, { value: 2, label: 'Two' }] },
+        global: { stubs: { Teleport: true, Transition: false } },
+      })
+      await wrapper.get('.select-trigger').trigger('click')
+      const option = wrapper.findAll('[role="option"]')[1]
+      await wrapper.setProps({ disabled: true })
+      await option.trigger('click')
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    } finally { vi.useRealTimers() }
+  })
   it('closes an open Select and can reopen when enabled again', async () => {
     const wrapper = mount(Select, {
       props: { modelValue: 1, options: [{ value: 1, label: 'One' }, { value: 2, label: 'Two' }] },

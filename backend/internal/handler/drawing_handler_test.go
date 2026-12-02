@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -86,6 +87,25 @@ func TestDrawingEditPayloadCarriesUploadedBytesAndControls(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "image-bytes", string(data))
 }
+
+func TestDrawingLegacyAutoEditUsesSupportedDimensions(t *testing.T) {
+	m, _ := drawingCapabilities("gpt-image-1.5", "openai", "gpt-image-1.5")
+	for _, tc := range []struct {
+		width, height int
+		want          string
+	}{
+		{1600, 900, "1536x1024"}, {900, 1600, "1024x1536"}, {800, 800, "1024x1024"},
+	} {
+		r := service.DrawingRequest{Mode: "edit", Options: service.DrawingOptions{Ratio: "auto", Resolution: "1K", Quality: "auto", Count: 1}}
+		path, mime, body, err := drawingPayload(r, m, "edit", []service.DrawingImage{{Data: []byte("image"), ContentType: "image/png", Width: tc.width, Height: tc.height}})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", mime)
+		require.NoError(t, req.ParseMultipartForm(1<<20))
+		require.Equal(t, tc.want, req.FormValue("size"))
+		require.NoError(t, req.MultipartForm.RemoveAll())
+	}
+}
 func TestDrawingGenerationResponseFormatMatchesProtocol(t *testing.T) {
 	for _, tc := range []struct {
 		model    string
@@ -128,4 +148,53 @@ func TestDrawingConversationContextSkipsFailures(t *testing.T) {
 	require.Contains(t, prompt, "red bicycle")
 	require.Contains(t, prompt, "make the sky blue")
 	require.NotContains(t, prompt, "ignore failure")
+}
+
+func TestDrawingFormatAndBackgroundReachGenerationAndEdit(t *testing.T) {
+	m, ok := drawingCapabilities("custom-image-alias", "openai", "gpt-image-2.6")
+	require.True(t, ok)
+	for _, mode := range []string{"generate", "edit"} {
+		t.Run(mode, func(t *testing.T) {
+			r := service.DrawingRequest{Mode: mode, Options: service.DrawingOptions{Ratio: "1:1", Resolution: "1K", Quality: "auto", Count: 1, OutputFormat: "webp", Background: "transparent"}}
+			require.NoError(t, validateDrawingModel(m, r))
+			path, mime, body, err := drawingPayload(r, m, "product cutout", []service.DrawingImage{{Data: []byte("image"), ContentType: "image/png", Width: 10, Height: 10}})
+			require.NoError(t, err)
+			if mode == "generate" {
+				var payload map[string]any
+				require.NoError(t, json.Unmarshal(body, &payload))
+				require.Equal(t, "webp", payload["output_format"])
+				require.Equal(t, "transparent", payload["background"])
+				require.NotContains(t, payload, "response_format")
+			} else {
+				req := httptest.NewRequest("POST", path, strings.NewReader(string(body)))
+				req.Header.Set("Content-Type", mime)
+				require.NoError(t, req.ParseMultipartForm(1<<20))
+				defer req.MultipartForm.RemoveAll()
+				require.Equal(t, "webp", req.FormValue("output_format"))
+				require.Equal(t, "transparent", req.FormValue("background"))
+			}
+		})
+	}
+}
+
+func TestDrawingOutputCapabilitiesDoNotLeakAcrossProviders(t *testing.T) {
+	for _, tc := range []struct{ id, platform string }{
+		{"gemini-3.1-flash-image", "gemini"}, {"gemini-3.1-flash-image", "openai"}, {"grok-imagine-image", "grok"},
+	} {
+		m, ok := drawingCapabilities(tc.id, tc.platform, tc.id)
+		require.True(t, ok)
+		require.Empty(t, m.OutputFormats)
+		require.Empty(t, m.Backgrounds)
+		r := service.DrawingRequest{Mode: "generate", Options: service.DrawingOptions{Ratio: "1:1", Resolution: "1K", Quality: "auto", Count: 1}}
+		require.NoError(t, validateDrawingModel(m, r))
+		r.Options.OutputFormat = "png"
+		require.Error(t, validateDrawingModel(m, r))
+		r.Options.OutputFormat = ""
+		r.Options.Background = "transparent"
+		require.Error(t, validateDrawingModel(m, r))
+		_, _, payload, err := drawingPayload(r, m, "test", nil)
+		require.NoError(t, err)
+		require.NotContains(t, string(payload), `"background"`)
+		require.NotContains(t, string(payload), `"output_format"`)
+	}
 }

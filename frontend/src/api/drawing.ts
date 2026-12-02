@@ -9,6 +9,8 @@ export interface DrawingOptions {
   count: number
   custom_width: number
   custom_height: number
+  output_format?: '' | 'png' | 'jpeg' | 'webp'
+  background?: '' | 'auto' | 'opaque' | 'transparent'
 }
 export interface DrawingRequest {
   id: string
@@ -19,7 +21,7 @@ export interface DrawingRequest {
   options: DrawingOptions
 }
 export interface DrawingConversation { id: string; title: string; updated_at: string }
-export interface DrawingModel { id: string; protocol: 'images' | 'gemini' | 'grok'; ratios: string[]; resolutions: string[]; quality: boolean; legacy_size: boolean }
+export interface DrawingModel { id: string; protocol: 'images' | 'gemini' | 'grok'; ratios: string[]; resolutions: string[]; quality: boolean; legacy_size: boolean; output_formats?: string[]; backgrounds?: string[] }
 export interface DrawingAsset {
   id: string; message_id: string; kind: 'generated' | 'reference'; content_type: string
   byte_size: number; width: number; height: number; prompt: string; model: string; created_at: string
@@ -29,6 +31,9 @@ export interface DrawingMessage {
   status: 'processing' | 'completed' | 'failed'; error: string; created_at: string; assets: DrawingAsset[]
 }
 export interface DrawingStorage { used_bytes: number; reserved_bytes: number; limit_bytes: number; per_image_reservation_bytes: number; disk_used_percent: number; generation_blocked: boolean; generation_block_reason: string }
+export type DrawingTaskStatus = '' | DrawingMessage['status']
+export interface DrawingTask extends DrawingMessage { conversation_title: string }
+export interface DrawingTaskPage { items: DrawingTask[]; next_before: number }
 async function remember<T>(key: string, fetch: () => Promise<T>): Promise<T> {
   const scope = drawingCacheScope()
   return writeDrawingCache(key, await fetch(), scope)
@@ -38,6 +43,7 @@ export const drawingAPI = {
   createConversation: async () => (await apiClient.post<DrawingConversation>('/drawing/conversations')).data,
   deleteConversation: async (id: string) => { const result = await apiClient.delete(`/drawing/conversations/${id}`); invalidateDrawingCache(['conversations:', `messages:${id}:`, 'selectedConversation']); return result },
   messages: (id: string, before = 0) => remember(`messages:${id}:${before}`, async () => (await apiClient.get<DrawingMessage[]>(`/drawing/conversations/${id}/messages`, { params: { before } })).data),
+  tasks: async (status: DrawingTaskStatus = '', before = 0) => (await apiClient.get<DrawingTaskPage>('/drawing/tasks', { params: { status, before } })).data,
   models: async (api_key_id: number) => (await apiClient.get<DrawingModel[]>('/drawing/models', { params: { api_key_id } })).data,
   storage: async () => (await apiClient.get<DrawingStorage>('/drawing/storage')).data,
   generate: async (request: DrawingRequest, files: File[]) => {
@@ -56,8 +62,12 @@ export function drawingError(error: unknown): string {
   return (error as { message?: string })?.message || String(error)
 }
 export function formatDrawingBytes(value: number): string { return `${(value / 1048576).toFixed(1)} MB` }
+export function validDrawingCustomRatio(o: DrawingOptions): boolean {
+  return [o.custom_width, o.custom_height].every(value => Number.isInteger(value) && value >= 1 && value <= 20)
+}
 export function drawingDimensions(o: DrawingOptions): string {
   if (o.ratio === 'auto') return 'Auto'
+  if (o.ratio === 'custom' && !validDrawingCustomRatio(o)) return '—'
   const [w, h] = o.ratio === 'custom' ? [o.custom_width, o.custom_height] : o.ratio.split(':').map(Number)
   if (!w || !h) return '—'
   const side = { '1K': 1024, '2K': 2048, '4K': 4096 }[o.resolution]
@@ -66,4 +76,7 @@ export function drawingDimensions(o: DrawingOptions): string {
 }
 export function supportsDrawingOptions(model: DrawingModel, options: DrawingOptions): boolean {
   return model.ratios.includes(options.ratio) && model.resolutions.includes(options.resolution) && (model.quality || options.quality === 'auto')
+    && (!options.output_format || !!model.output_formats?.includes(options.output_format))
+    && (!options.background || !!model.backgrounds?.includes(options.background))
+    && !(options.background === 'transparent' && options.output_format === 'jpeg')
 }

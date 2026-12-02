@@ -249,12 +249,14 @@ func (h *DrawingHandler) key(c *gin.Context, user, id int64) (*service.APIKey, e
 }
 
 type drawingModel struct {
-	ID          string   `json:"id"`
-	Protocol    string   `json:"protocol"`
-	Ratios      []string `json:"ratios"`
-	Resolutions []string `json:"resolutions"`
-	Quality     bool     `json:"quality"`
-	LegacySize  bool     `json:"legacy_size"`
+	ID            string   `json:"id"`
+	Protocol      string   `json:"protocol"`
+	Ratios        []string `json:"ratios"`
+	Resolutions   []string `json:"resolutions"`
+	Quality       bool     `json:"quality"`
+	LegacySize    bool     `json:"legacy_size"`
+	OutputFormats []string `json:"output_formats"`
+	Backgrounds   []string `json:"backgrounds"`
 }
 
 func drawingCapabilities(id, platform, target string) (drawingModel, bool) {
@@ -264,6 +266,12 @@ func drawingCapabilities(id, platform, target string) (drawingModel, bool) {
 		return drawingModel{}, false
 	}
 	m := drawingModel{ID: id, Protocol: drawingProtocol(platform, target), Ratios: []string{"1:1", "3:2", "2:3", "7:4", "4:7", "auto", "custom"}, Resolutions: []string{"1K", "2K", "4K"}, Quality: true}
+	m.OutputFormats = []string{}
+	m.Backgrounds = []string{}
+	if m.Protocol == "images" && service.IsGPTImageGenerationModel(lower) {
+		m.OutputFormats = []string{"png", "jpeg", "webp"}
+		m.Backgrounds = []string{"auto", "opaque", "transparent"}
+	}
 	if m.Protocol != "images" {
 		m.Quality = false
 		m.Ratios = []string{"1:1", "3:2", "2:3", "auto"}
@@ -469,6 +477,12 @@ func validateDrawingModel(m drawingModel, r service.DrawingRequest) error {
 	if !m.Quality && r.Options.Quality != "auto" {
 		return fmt.Errorf("所选模型不支持独立质量参数，请将质量设为 Auto")
 	}
+	if r.Options.OutputFormat != "" && !slices.Contains(m.OutputFormats, r.Options.OutputFormat) {
+		return fmt.Errorf("所选模型不支持此输出格式，请使用默认格式")
+	}
+	if r.Options.Background != "" && !slices.Contains(m.Backgrounds, r.Options.Background) {
+		return fmt.Errorf("所选模型不支持此背景设置，请使用默认背景")
+	}
 	return nil
 }
 func drawingPrompt(history []service.DrawingMessage, current string) string {
@@ -527,7 +541,7 @@ func (h *DrawingHandler) run(user int64, r service.DrawingRequest, m drawingMode
 		}
 		fail(message)
 	}
-	for i := 0; i < rounds; i++ {
+	for i := 0; i < rounds && len(images) < r.Options.Count; i++ {
 		path, mime, body, err := drawingPayload(r, m, prompt, refs)
 		if err != nil {
 			finish(err.Error())
@@ -539,11 +553,11 @@ func (h *DrawingHandler) run(user int64, r service.DrawingRequest, m drawingMode
 			return
 		}
 		result, err := service.DecodeDrawingResults(ctx, raw, r.Options.Count-len(images))
+		images = append(images, result...)
 		if err != nil {
 			finish(err.Error())
 			return
 		}
-		images = append(images, result...)
 	}
 	if err := h.store.Complete(ctx, user, r, m.ID, images); err != nil {
 		fail("图片保存失败：" + err.Error())
@@ -570,9 +584,18 @@ func drawingPayload(r service.DrawingRequest, m drawingModel, prompt string, ref
 		ratio = "1:1"
 		if len(refs) > 0 {
 			w0, h0 := refs[0].Width, refs[0].Height
-			scale := float64(max(w, height)) / float64(max(w0, h0))
-			w = max(16, int(mathRound16(float64(w0)*scale)))
-			height = max(16, int(mathRound16(float64(h0)*scale)))
+			if m.LegacySize {
+				switch {
+				case w0 > h0:
+					w, height = 1536, 1024
+				case w0 < h0:
+					w, height = 1024, 1536
+				}
+			} else {
+				scale := float64(max(w, height)) / float64(max(w0, h0))
+				w = max(16, int(mathRound16(float64(w0)*scale)))
+				height = max(16, int(mathRound16(float64(h0)*scale)))
+			}
 		}
 	}
 	if m.Protocol == "gemini" {
@@ -594,6 +617,12 @@ func drawingPayload(r service.DrawingRequest, m drawingModel, prompt string, ref
 	// GPT Image returns base64 by default and does not accept response_format.
 	// Keep this aligned with the existing API-key account image test request.
 	fields := map[string]any{"model": m.ID, "prompt": prompt, "n": o.Count, "size": fmt.Sprintf("%dx%d", w, height), "quality": o.Quality}
+	if o.OutputFormat != "" && slices.Contains(m.OutputFormats, o.OutputFormat) {
+		fields["output_format"] = o.OutputFormat
+	}
+	if o.Background != "" && slices.Contains(m.Backgrounds, o.Background) {
+		fields["background"] = o.Background
+	}
 	if o.Ratio == "auto" && len(refs) == 0 {
 		fields["size"] = fmt.Sprintf("%dx%d", w, height)
 	}

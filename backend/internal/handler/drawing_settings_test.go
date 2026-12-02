@@ -37,7 +37,7 @@ func TestDrawingDisabledGuardBlocksAllWorkspaceRoutes(t *testing.T) {
 	r.Use(h.RequireEnabled)
 	called := false
 	r.Any("/drawing/*path", func(c *gin.Context) { called = true; c.Status(http.StatusNoContent) })
-	for _, path := range []string{"/drawing/generate", "/drawing/gallery", "/drawing/assets/id", "/drawing/conversations"} {
+	for _, path := range []string{"/drawing/generate", "/drawing/gallery", "/drawing/assets/id", "/drawing/conversations", "/drawing/tasks"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
 		require.Equal(t, http.StatusForbidden, w.Code)

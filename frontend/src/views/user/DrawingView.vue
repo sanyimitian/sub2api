@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="drawing-workspace">
+    <div class="drawing-workspace" :class="{ 'show-tasks': viewMode === 'tasks' }">
       <aside class="conversation-panel" :class="{ 'mobile-open': showConversations }">
         <div class="conversation-heading"><span>{{ t('drawing.conversations') }}</span><button type="button" class="icon-button" :aria-label="t('drawing.newChat')" :disabled="creating" @click="newConversation"><Icon name="plus" /></button></div>
         <button type="button" class="new-conversation" :disabled="creating" @click="newConversation"><Icon name="plus" size="sm" />{{ t('drawing.newChat') }}</button>
@@ -9,7 +9,7 @@
             <button type="button" class="conversation-select" :aria-current="selectedId === conversation.id ? 'page' : undefined" @click="selectConversation(conversation.id)"><Icon name="chat" size="sm" /><span>{{ conversation.title === '新对话' ? t('drawing.untitled') : conversation.title }}</span></button>
             <button type="button" class="conversation-delete" :aria-label="t('drawing.deleteChat')" @click="deleteConversation(conversation.id)"><Icon name="trash" size="xs" /></button>
           </div>
-          <button v-if="hasMoreConversations" type="button" class="text-button" @click="loadConversations(true)">{{ t('drawing.loadMore') }}</button>
+          <button v-if="hasMoreConversations" type="button" class="text-button" :disabled="loadingConversations" @click="loadConversations(true)">{{ t('drawing.loadMore') }}</button>
         </div>
         <RouterLink to="/my-gallery" class="storage-footer">
           <div class="flex justify-between gap-2"><span>{{ t('drawing.storage') }}</span><Icon name="chevronRight" size="xs" /></div>
@@ -21,10 +21,11 @@
       <section class="chat-panel">
         <header class="chat-heading">
           <div class="flex items-center gap-2"><button type="button" class="icon-button mobile-conversations" :aria-label="t('drawing.conversations')" @click="showConversations = !showConversations"><Icon name="chat" /></button><span class="brand-mark"><Icon name="sparkles" size="sm" /></span><h1>{{ t('drawing.title') }}</h1></div>
-          <RouterLink to="/my-gallery" class="gallery-link">{{ t('drawing.gallery') }}<Icon name="chevronRight" size="xs" /></RouterLink>
+          <div class="workspace-navigation"><div class="workspace-tabs"><button type="button" :class="{ active: viewMode === 'conversation' }" :aria-pressed="viewMode === 'conversation'" @click="viewMode = 'conversation'">{{ t('drawing.createWorkspace') }}</button><button type="button" :class="{ active: viewMode === 'tasks' }" :aria-pressed="viewMode === 'tasks'" @click="viewMode = 'tasks'">{{ t('drawing.tasks') }}</button></div><RouterLink to="/my-gallery" class="gallery-link">{{ t('drawing.gallery') }}<Icon name="chevronRight" size="xs" /></RouterLink></div>
         </header>
 
-        <div ref="historyElement" class="chat-history" aria-live="polite" :aria-busy="loadingMessages">
+        <DrawingTaskPanel v-if="viewMode === 'tasks'" :reuse-disabled="loadingKeys || loadingModels || restoring" @open="openTask($event)" @reuse="openTask($event, true)" />
+        <div v-show="viewMode === 'conversation'" ref="historyElement" class="chat-history" aria-live="polite" :aria-busy="loadingMessages">
           <div v-if="loadingMessages" class="empty-state muted">{{ t('drawing.loading') }}</div>
           <div v-else-if="!messages.length" class="empty-state">
             <div class="welcome-symbol"><Icon name="sparkles" size="xl" /></div>
@@ -33,14 +34,14 @@
           </div>
           <div v-else class="message-column">
             <button v-if="hasOlder" type="button" class="text-button" @click="loadOlder">{{ t('drawing.older') }}</button>
-            <article v-for="message in messages" :key="message.id" class="message-turn">
+            <article v-for="message in messages" :id="`drawing-message-${message.id}`" :key="message.id" class="message-turn">
               <div class="user-message"><p>{{ message.request.prompt }}</p><div v-if="message.assets.some(a => a.kind === 'reference')" class="reference-history"><button v-for="asset in message.assets.filter(a => a.kind === 'reference')" :key="asset.id" type="button" :aria-label="t('drawing.preview')" @click="preview = asset"><DrawingImage :asset="asset" /></button></div></div>
               <div class="assistant-message"><div class="message-model"><Icon name="sparkles" size="sm" /><span>{{ message.model }}</span><span class="muted">{{ message.request.options.resolution }} · {{ message.request.options.count }}</span></div>
                 <div v-if="message.status === 'processing'" class="generation-progress"><span class="pulse-dot"></span>{{ t('drawing.generating') }}<div class="progress-shimmer"></div></div>
                 <p v-if="message.error" role="status" class="error-message">{{ message.error }}</p>
                 <div v-if="message.assets.some(a => a.kind === 'generated')" class="result-grid"><button v-for="asset in message.assets.filter(a => a.kind === 'generated')" :key="asset.id" type="button" class="result-image" :aria-label="t('drawing.preview')" @click="preview = asset"><DrawingImage :asset="asset" /></button></div>
                 <p v-else-if="message.status === 'completed'" class="muted text-sm">{{ t('drawing.deletedFromGallery') }}</p>
-                <div v-if="message.status !== 'processing'" class="result-actions"><RouterLink v-if="message.status === 'completed' && message.assets.some(a => a.kind === 'generated')" to="/my-gallery">{{ t('drawing.saved') }}</RouterLink><button type="button" class="text-button" @click="reuseMessage(message)"><Icon name="refresh" size="xs" />{{ t('drawing.retry') }}</button></div>
+                <div v-if="message.status !== 'processing'" class="result-actions"><RouterLink v-if="message.status === 'completed' && message.assets.some(a => a.kind === 'generated')" to="/my-gallery">{{ t('drawing.saved') }}</RouterLink><button type="button" class="text-button" :disabled="loadingKeys || loadingModels || restoring" @click="reuseMessage(message)"><Icon name="refresh" size="xs" />{{ t('drawing.retry') }}</button></div>
               </div>
             </article>
           </div>
@@ -50,29 +51,36 @@
           <div v-if="error" class="composer-notice" role="alert">{{ error }}<button type="button" :aria-label="t('drawing.close')" @click="error = ''"><Icon name="x" size="sm" /></button></div>
           <div v-if="storage && insufficientSpace && !pending" class="storage-warning" role="status">{{ t('drawing.full') }} <RouterLink to="/my-gallery">{{ t('drawing.cleanup') }} →</RouterLink></div>
           <div v-if="storage?.generation_blocked" class="storage-warning" role="status">{{ t(storage.generation_block_reason === 'disk_full' ? 'drawing.diskFull' : 'drawing.diskUnavailable') }}</div>
-          <div v-if="settingsOpen" id="drawing-settings" class="settings-panel">
-            <div><label for="drawing-model">{{ t('drawing.model') }}</label><Select id="drawing-model" v-model="options.model" :aria-label="t('drawing.model')" :options="modelOptions" searchable :disabled="loadingModels || !models.length" /></div>
-            <div><label for="drawing-ratio">{{ t('drawing.ratio') }}</label><Select id="drawing-ratio" v-model="options.ratio" :aria-label="t('drawing.ratio')" :options="ratioOptions" searchable /></div>
-            <div><label for="drawing-resolution">{{ t('drawing.resolution') }}</label><Select id="drawing-resolution" v-model="options.resolution" :aria-label="t('drawing.resolution')" :options="resolutionOptions" /></div>
-            <div><label for="drawing-quality">{{ t('drawing.quality') }}</label><Select id="drawing-quality" v-model="options.quality" :aria-label="t('drawing.quality')" :options="qualityOptions" /></div>
-            <div><label for="drawing-count">{{ t('drawing.count') }}</label><Select id="drawing-count" v-model="options.count" :aria-label="t('drawing.count')" :options="[1, 2, 3, 4].map(value => ({ value, label: String(value) }))" /></div>
+          <fieldset class="composer-fields" :disabled="restoring" :aria-busy="restoring">
+          <h2 class="parameters-heading">{{ t('drawing.parameters') }}</h2>
+          <div id="drawing-settings" class="settings-panel">
+            <div><label for="drawing-model">{{ t('drawing.model') }}</label><Select id="drawing-model" v-model="options.model" :aria-label="t('drawing.model')" :options="modelOptions" searchable :disabled="restoring || loadingModels || !models.length" /></div>
+            <div><label for="drawing-ratio">{{ t('drawing.ratio') }}</label><Select id="drawing-ratio" v-model="options.ratio" :aria-label="t('drawing.ratio')" :options="ratioOptions" searchable :disabled="restoring" /></div>
+            <div><label for="drawing-resolution">{{ t('drawing.resolution') }}</label><Select id="drawing-resolution" v-model="options.resolution" :aria-label="t('drawing.resolution')" :options="resolutionOptions" :disabled="restoring" /></div>
+            <div><label for="drawing-quality">{{ t('drawing.quality') }}</label><Select id="drawing-quality" v-model="options.quality" :aria-label="t('drawing.quality')" :options="qualityOptions" :disabled="restoring" /></div>
+            <div><label for="drawing-count">{{ t('drawing.count') }}</label><Select id="drawing-count" v-model="options.count" :aria-label="t('drawing.count')" :options="[1, 2, 3, 4].map(value => ({ value, label: String(value) }))" :disabled="restoring" /></div>
+            <div><label for="drawing-format">{{ t('drawing.outputFormat') }}</label><Select id="drawing-format" v-model="options.output_format" :aria-label="t('drawing.outputFormat')" :options="formatOptions" :disabled="restoring" /></div>
+            <div><label for="drawing-background">{{ t('drawing.background') }}</label><Select id="drawing-background" v-model="options.background" :aria-label="t('drawing.background')" :options="backgroundOptions" :disabled="restoring" /></div>
             <div v-if="options.ratio === 'custom'" class="custom-ratio"><label>{{ t('drawing.custom') }}</label><div><input v-model.number="options.custom_width" type="number" min="1" max="20" :aria-label="t('drawing.width')" /><span>:</span><input v-model.number="options.custom_height" type="number" min="1" max="20" :aria-label="t('drawing.height')" /></div></div>
+            <p v-if="invalidCustomRatio" class="size-hint" role="alert">{{ t('drawing.invalidCustomRatio') }}</p>
             <p class="size-hint">{{ t('drawing.dimensions') }} {{ outputDimensions }}</p>
-            <p class="size-hint">{{ t('drawing.reserveHint') }}</p>
+            <p class="size-hint">{{ t('drawing.formatHint') }}</p>
           </div>
           <div class="composer">
-            <div class="composer-toolbar"><div class="mode-tabs" role="tablist" :aria-label="t('drawing.title')"><button type="button" role="tab" :aria-selected="mode === 'edit'" :class="{ selected: mode === 'edit' }" @click="mode = 'edit'">{{ t('drawing.edit') }}</button><button type="button" role="tab" :aria-selected="mode === 'generate'" :class="{ selected: mode === 'generate' }" @click="mode = 'generate'">{{ t('drawing.generate') }}</button></div><button type="button" class="icon-button" :class="{ 'settings-active': settingsOpen }" :aria-label="t('drawing.settings')" :aria-expanded="settingsOpen" aria-controls="drawing-settings" @click="settingsOpen = !settingsOpen"><Icon name="cog" /></button></div>
+            <div class="composer-toolbar"><div class="mode-tabs" role="tablist" :aria-label="t('drawing.title')"><button type="button" role="tab" :aria-selected="mode === 'edit'" :class="{ selected: mode === 'edit' }" @click="mode = 'edit'">{{ t('drawing.edit') }}</button><button type="button" role="tab" :aria-selected="mode === 'generate'" :class="{ selected: mode === 'generate' }" @click="mode = 'generate'">{{ t('drawing.generate') }}</button></div></div>
             <div class="key-row"><label for="drawing-key">{{ t('drawing.key') }}</label><select id="drawing-key" v-model="keyId" :disabled="loadingKeys"><option :value="0" disabled>{{ t('drawing.key') }}</option><option v-for="key in keys" :key="key.id" :value="key.id">{{ key.name }} · {{ key.group?.name }}</option></select><span class="model-summary">{{ loadingModels ? t('drawing.loading') : effectiveModel?.id || t('drawing.noModels') }}</span></div>
             <p v-if="!loadingKeys && !keys.length" class="empty-key">{{ t('drawing.noKeys') }} <RouterLink to="/keys">→</RouterLink></p>
+            <p v-else-if="keyId && !loadingModels && !models.length" class="empty-key" role="status">{{ t('drawing.noModels') }}</p>
             <div v-if="mode === 'edit' && uploads.length" class="upload-strip"><div v-for="(upload, index) in uploads" :key="upload.url"><img :src="upload.url" :alt="upload.file.name" /><button type="button" :aria-label="t('drawing.remove')" @click="removeUpload(index)"><Icon name="x" size="xs" /></button></div></div>
             <form class="input-row" @submit.prevent="submit">
               <button v-if="mode === 'edit'" type="button" class="icon-button upload-button" :title="t('drawing.uploadHint')" :aria-label="t('drawing.upload')" @click="fileInput?.click()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg></button>
               <input ref="fileInput" type="file" multiple accept="image/png,image/jpeg,image/webp" class="hidden" @change="addUploads" />
               <textarea ref="promptInput" v-model="prompt" :placeholder="t(mode === 'edit' ? 'drawing.editPrompt' : 'drawing.prompt')" :aria-label="t(mode === 'edit' ? 'drawing.editPrompt' : 'drawing.prompt')" maxlength="8000" rows="2" @keydown="promptKeydown"></textarea>
-              <button type="submit" class="send-button" :disabled="!canSend" :aria-label="t('drawing.send')"><span v-if="submitting || pending" class="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white"></span><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m3 3 19 9-19 9 4-9-4-9Zm4 9h15"/></svg></button>
+              <button type="submit" class="send-button" :disabled="!canSend" :aria-label="t('drawing.send')"><span v-if="submitting || pending || restoring" class="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white"></span><Icon v-else name="sparkles" size="sm" /><span>{{ t(restoring ? 'drawing.loading' : pending ? 'drawing.statusprocessing' : 'drawing.send') }}</span></button>
             </form>
             <div class="composer-caption"><span>{{ t('drawing.enterHint') }}</span><span :title="t('drawing.reserveHint')">{{ options.resolution }} · {{ options.ratio }} · {{ options.count }}</span></div>
           </div>
+          </fieldset>
         </div>
       </section>
     </div>
@@ -88,8 +96,9 @@ import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import DrawingImage from '@/components/drawing/DrawingImage.vue'
 import DrawingPreview from '@/components/drawing/DrawingPreview.vue'
+import DrawingTaskPanel from '@/components/drawing/DrawingTaskPanel.vue'
 import { keysAPI } from '@/api/keys'
-import { drawingAPI, drawingDimensions, drawingError, formatDrawingBytes, supportsDrawingOptions, type DrawingAsset, type DrawingConversation, type DrawingMessage, type DrawingModel, type DrawingOptions, type DrawingRequest, type DrawingStorage } from '@/api/drawing'
+import { drawingAPI, drawingDimensions, drawingError, formatDrawingBytes, supportsDrawingOptions, validDrawingCustomRatio, type DrawingAsset, type DrawingConversation, type DrawingMessage, type DrawingModel, type DrawingOptions, type DrawingRequest, type DrawingStorage, type DrawingTask } from '@/api/drawing'
 import type { ApiKey } from '@/types'
 import { readDrawingCache, writeDrawingCache } from '@/utils/drawingCache'
 const { t } = useI18n()
@@ -102,16 +111,19 @@ const storage = ref<DrawingStorage | null>(null)
 const keyId = ref(0)
 const prompt = ref('')
 const mode = ref<'generate' | 'edit'>('generate')
-const options = reactive<DrawingOptions>({ model: 'auto', ratio: '1:1', resolution: '1K', quality: 'auto', count: 1, custom_width: 1, custom_height: 1 })
+const defaultOptions: DrawingOptions = { model: 'auto', ratio: '1:1', resolution: '1K', quality: 'auto', count: 1, custom_width: 1, custom_height: 1, output_format: '', background: '' }
+const options = reactive<DrawingOptions>({ ...defaultOptions })
 const uploads = ref<Array<{ file: File; url: string }>>([])
 const preview = ref<DrawingAsset | null>(null)
 const error = ref('')
 const loadingKeys = ref(true)
 const loadingModels = ref(false)
 const loadingMessages = ref(false)
+const loadingConversations = ref(false)
 const creating = ref(false)
 const submitting = ref(false)
-const settingsOpen = ref(false)
+const viewMode = ref<'conversation' | 'tasks'>('conversation')
+const restoring = ref(false)
 const showConversations = ref(false)
 const hasOlder = ref(false)
 const hasMoreConversations = ref(false)
@@ -121,9 +133,15 @@ const fileInput = ref<HTMLInputElement>()
 let alive = true
 let modelSequence = 0
 let messageSequence = 0
+let conversationSequence = 0
+let conversationOffset = conversations.value.length
+let refreshSequence = 0
+let storageSequence = 0
+let restorationSequence = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let lastStorageCheck = 0
 let retryRequest: { signature: string; id: string } | null = null
+let modelsReady: Promise<void> = Promise.resolve()
 const effectiveModel = computed(() => options.model === 'auto' ? models.value.find(model => supportsDrawingOptions(model, options)) : models.value.find(model => model.id === options.model))
 const outputDimensions = computed(() => effectiveModel.value?.legacy_size && options.ratio !== 'auto' ? ({ '3:2': '1536 × 1024', '2:3': '1024 × 1536' }[options.ratio] || '1024 × 1024') : drawingDimensions(options))
 const selectedModels = computed(() => options.model === 'auto' ? models.value : models.value.filter(model => model.id === options.model))
@@ -132,7 +150,8 @@ const resolutionOptions = computed(() => ['1K', '2K', '4K'].map(value => ({ valu
 const pending = computed(() => messages.value.some(message => message.status === 'processing') || (storage.value?.reserved_bytes || 0) > 0)
 const storagePercent = computed(() => storage.value ? Math.min(100, (storage.value.used_bytes + storage.value.reserved_bytes) / storage.value.limit_bytes * 100) : 0)
 const insufficientSpace = computed(() => !!storage.value && storage.value.used_bytes + storage.value.reserved_bytes + options.count * storage.value.per_image_reservation_bytes + (mode.value === 'edit' ? uploads.value.reduce((sum, u) => sum + u.file.size, 0) : 0) > storage.value.limit_bytes)
-const canSend = computed(() => !!prompt.value.trim() && !!keyId.value && !!effectiveModel.value && !!storage.value && !storage.value.generation_blocked && !insufficientSpace.value && !submitting.value && !pending.value && !loadingModels.value && (mode.value !== 'edit' || uploads.value.length > 0))
+const invalidCustomRatio = computed(() => options.ratio === 'custom' && !validDrawingCustomRatio(options))
+const canSend = computed(() => !!prompt.value.trim() && !!keyId.value && !!effectiveModel.value && supportsDrawingOptions(effectiveModel.value, options) && !invalidCustomRatio.value && !!storage.value && !storage.value.generation_blocked && !insufficientSpace.value && !submitting.value && !pending.value && !restoring.value && !loadingModels.value && (mode.value !== 'edit' || uploads.value.length > 0))
 const modelOptions = computed(() => [{ value: 'auto', label: t('drawing.auto') }, ...models.value.map(model => ({ value: model.id, label: model.id }))])
 const ratioOptions = computed(() => [
   { value: '1:1', label: t('drawing.square') }, { value: '3:2', label: t('drawing.landscape') }, { value: '2:3', label: t('drawing.portrait') },
@@ -142,10 +161,13 @@ const ratioOptions = computed(() => [
 const qualityOptions = computed(() => [
   ...(['high', 'medium', 'low'] as const).map(value => ({ value, label: t(`drawing.${value}`), disabled: !optionAllowed('quality', value) })), { value: 'auto', label: 'Auto' },
 ])
-watch(keyId, async id => {
+const formatOptions = computed(() => [{ value: '', label: t('drawing.modelDefault') }, ...['png', 'jpeg', 'webp'].map(value => ({ value, label: value.toUpperCase(), disabled: !optionAllowed('output_format', value) }))])
+const backgroundOptions = computed(() => [{ value: '', label: t('drawing.modelDefault') }, ...['auto', 'opaque', 'transparent'].map(value => ({ value, label: t(`drawing.background_${value}`), disabled: !optionAllowed('background', value) }))])
+watch(keyId, id => { modelsReady = loadModels(id) })
+async function loadModels(id: number) {
   const sequence = ++modelSequence
   models.value = []; options.model = 'auto'
-  if (!id) return
+  if (!id) { loadingModels.value = false; return }
   loadingModels.value = true
   try {
     const result = await drawingAPI.models(id)
@@ -156,68 +178,133 @@ watch(keyId, async id => {
   }
   catch (e) { if (sequence === modelSequence) error.value = drawingError(e) }
   finally { if (sequence === modelSequence) loadingModels.value = false }
-})
+}
 function normalizeOptions(model: DrawingModel) {
   if (!model.quality) options.quality = 'auto'
   if (!model.ratios.includes(options.ratio)) options.ratio = '1:1'
   if (!model.resolutions.includes(options.resolution)) options.resolution = '1K'
+  if (options.output_format && !model.output_formats?.includes(options.output_format)) options.output_format = ''
+  if (options.background && !model.backgrounds?.includes(options.background)) options.background = ''
+  if (options.background === 'transparent' && options.output_format === 'jpeg') options.output_format = 'png'
 }
 watch(() => options.model, id => {
   const model = models.value.find(item => item.id === id)
   if (model) normalizeOptions(model)
 })
 async function loadConversations(append = false) {
-  const items = await drawingAPI.conversations(append ? conversations.value.length : 0)
-  if (!alive) return
-  conversations.value = append ? [...conversations.value, ...items] : items
-  hasMoreConversations.value = items.length === 100
+  if (append && loadingConversations.value) return
+  const sequence = ++conversationSequence
+  const offset = append ? conversationOffset : 0
+  loadingConversations.value = true
+  try {
+    const items = await drawingAPI.conversations(offset)
+    if (!alive || sequence !== conversationSequence) return
+    const existing = new Set(conversations.value.map(conversation => conversation.id))
+    conversations.value = append ? [...conversations.value, ...items.filter(item => !existing.has(item.id))] : items
+    conversationOffset = offset + items.length
+    hasMoreConversations.value = items.length === 100
+  } catch (e) { if (alive && sequence === conversationSequence) error.value = drawingError(e) }
+  finally { if (sequence === conversationSequence) loadingConversations.value = false }
+}
+function rememberConversation(conversation: DrawingConversation) {
+  conversationSequence++; loadingConversations.value = false
+  if (!conversations.value.some(item => item.id === conversation.id)) conversationOffset++
+  conversations.value = [conversation, ...conversations.value.filter(item => item.id !== conversation.id)]
+}
+function forgetConversation(id: string) {
+  conversationSequence++; loadingConversations.value = false
+  if (conversations.value.some(item => item.id === id)) conversationOffset = Math.max(0, conversationOffset - 1)
+  conversations.value = conversations.value.filter(item => item.id !== id)
+  if (selectedId.value === id) {
+    cancelRestoration(); messageSequence++; selectedId.value = ''; messages.value = []; hasOlder.value = false; loadingMessages.value = false
+    writeDrawingCache('selectedConversation', '')
+  }
 }
 async function selectConversation(id: string) {
+  cancelRestoration()
+  viewMode.value = 'conversation'
   const cached = readDrawingCache<DrawingMessage[]>(`messages:${id}:0`)
   selectedId.value = id; messages.value = cached || []; hasOlder.value = cached?.length === 100; showConversations.value = false
   writeDrawingCache('selectedConversation', id)
   const sequence = ++messageSequence
+  const isCurrent = () => alive && selectedId.value === id && sequence === messageSequence
   loadingMessages.value = !cached
   if (cached) void scrollBottom()
-  try { const result = await drawingAPI.messages(id); if (alive && selectedId.value === id && sequence === messageSequence) { messages.value = result; hasOlder.value = result.length === 100; await scrollBottom() } }
-  catch (e) { error.value = drawingError(e) }
+  try {
+    const result = await drawingAPI.messages(id)
+    if (!isCurrent()) return false
+    messages.value = result; hasOlder.value = result.length === 100; await scrollBottom()
+    return isCurrent()
+  }
+  catch (e) {
+    if (isCurrent()) {
+      error.value = drawingError(e)
+      if ((e as { status?: number })?.status === 404) forgetConversation(id)
+    }
+    return false
+  }
   finally { if (sequence === messageSequence) loadingMessages.value = false }
 }
 async function newConversation() {
   if (creating.value) return
+  cancelRestoration()
+  const sequence = messageSequence
+  const draft = draftSignature()
   creating.value = true
-  try { const conversation = await drawingAPI.createConversation(); conversations.value.unshift(conversation); await selectConversation(conversation.id); prompt.value = ''; promptInput.value?.focus() }
-  catch (e) { error.value = drawingError(e) }
+  try {
+    const conversation = await drawingAPI.createConversation()
+    if (!alive) return
+    rememberConversation(conversation)
+    if (sequence !== messageSequence) return
+    if (await selectConversation(conversation.id)) {
+      if (draft === draftSignature()) prompt.value = ''
+      promptInput.value?.focus()
+    }
+  }
+  catch (e) { if (alive && sequence === messageSequence) error.value = drawingError(e) }
   finally { creating.value = false }
 }
 async function deleteConversation(id: string) {
   if (!window.confirm(t('drawing.deleteChatConfirm'))) return
-  try { await drawingAPI.deleteConversation(id); conversations.value = conversations.value.filter(c => c.id !== id); if (selectedId.value === id) { selectedId.value = ''; messages.value = []; if (conversations.value[0]) await selectConversation(conversations.value[0].id) } }
+  try { await drawingAPI.deleteConversation(id); if (!alive) return; const wasSelected = selectedId.value === id; forgetConversation(id); if (wasSelected && conversations.value[0]) await selectConversation(conversations.value[0].id) }
   catch (e) { error.value = drawingError(e) }
 }
 async function loadOlder() {
   const id = selectedId.value
-  try { const older = await drawingAPI.messages(id, messages.value[0]?.seq); if (id === selectedId.value) { const existing = new Set(messages.value.map(m => m.id)); messages.value = [...older.filter(m => !existing.has(m.id)), ...messages.value]; hasOlder.value = older.length === 100 } }
-  catch (e) { error.value = drawingError(e) }
+  const sequence = messageSequence
+  const isCurrent = () => alive && id === selectedId.value && sequence === messageSequence
+  try { const older = await drawingAPI.messages(id, messages.value[0]?.seq); if (isCurrent()) { const existing = new Set(messages.value.map(m => m.id)); messages.value = [...older.filter(m => !existing.has(m.id)), ...messages.value]; hasOlder.value = older.length === 100 } }
+  catch (e) { if (isCurrent()) error.value = drawingError(e) }
 }
 async function refreshCurrent() {
   const id = selectedId.value
   const sequence = messageSequence
+  const refresh = ++refreshSequence
   const results = await Promise.allSettled([
     refreshStorage(),
     id && !loadingMessages.value ? drawingAPI.messages(id).then(async updated => {
-      if (!alive || selectedId.value !== id || sequence !== messageSequence) return
+      if (!alive || selectedId.value !== id || sequence !== messageSequence || refresh !== refreshSequence) return
       const atBottom = historyElement.value ? historyElement.value.scrollHeight - historyElement.value.scrollTop - historyElement.value.clientHeight < 120 : true
       const first = updated[0]?.seq || Infinity
-      messages.value = [...messages.value.filter(m => m.seq < first), ...updated]
+      const updatedIDs = new Set(updated.map(message => message.id))
+      const retained = messages.value.filter(message => message.seq < first)
+      // An unseen gap cannot be filled by the older-page cursor. Also refresh old
+      // processing rows that have fallen outside the latest page after remote work.
+      const keepOlder = updated.length === 100 && messages.value.some(message => updatedIDs.has(message.id)) && !retained.some(message => message.status === 'processing')
+      messages.value = [...(keepOlder ? retained : []), ...updated]
+      if (!keepOlder) hasOlder.value = updated.length === 100
       if (atBottom) await scrollBottom()
+    }).catch(e => {
+      if (alive && selectedId.value === id && sequence === messageSequence && refresh === refreshSequence && (e as { status?: number })?.status === 404) forgetConversation(id)
+      throw e
     }) : Promise.resolve(),
   ])
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 async function refreshStorage() {
+  const sequence = ++storageSequence
   const usage = await drawingAPI.storage()
-  if (alive) { storage.value = usage; lastStorageCheck = Date.now() }
+  if (alive && sequence === storageSequence) { storage.value = usage; lastStorageCheck = Date.now() }
 }
 async function poll() {
   if (!alive) return
@@ -230,32 +317,118 @@ async function poll() {
   if (alive) pollTimer = setTimeout(poll, 4000)
 }
 function addUploads(event: Event) {
+  if (restoring.value) return
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || []); input.value = ''
   if (uploads.value.length + files.length > 4 || files.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1048576)) { error.value = t('drawing.invalidUpload'); return }
   uploads.value.push(...files.map(file => ({ file, url: URL.createObjectURL(file) })))
 }
-function removeUpload(index: number) { URL.revokeObjectURL(uploads.value[index].url); uploads.value.splice(index, 1) }
+function removeUpload(index: number) { if (restoring.value) return; URL.revokeObjectURL(uploads.value[index].url); uploads.value.splice(index, 1) }
 function promptKeydown(event: KeyboardEvent) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit() } }
-function reuseMessage(message: DrawingMessage) { prompt.value = message.request.prompt; mode.value = message.request.mode; Object.assign(options, message.request.options); if (!models.value.some(m => m.id === options.model)) options.model = 'auto'; if (mode.value === 'edit') error.value = t('drawing.noUpload'); promptInput.value?.focus() }
+function cancelRestoration() { restorationSequence++; restoring.value = false }
+function draftSignature() { return JSON.stringify([prompt.value, mode.value, keyId.value, options, uploads.value.map(upload => upload.url)]) }
+async function reuseMessage(message: DrawingMessage) {
+  if (restoring.value || loadingKeys.value || loadingModels.value) return
+  restoring.value = true; error.value = ''; viewMode.value = 'conversation'
+  const restoration = ++restorationSequence
+  const conversation = selectedId.value
+  const isCurrent = () => alive && restoration === restorationSequence && selectedId.value === conversation && keyId.value === message.request.api_key_id
+  uploads.value.forEach(upload => URL.revokeObjectURL(upload.url)); uploads.value = []
+  try {
+    prompt.value = message.request.prompt; mode.value = message.request.mode
+    Object.assign(options, defaultOptions, message.request.options)
+    if (!keys.value.some(key => key.id === message.request.api_key_id)) {
+      keyId.value = 0; error.value = t('drawing.taskKeyUnavailable'); return
+    }
+    keyId.value = message.request.api_key_id
+    await nextTick(); await modelsReady
+    if (!isCurrent()) return
+    Object.assign(options, defaultOptions, message.request.options)
+    const originalModel = models.value.find(model => model.id === message.model)
+    options.model = originalModel?.id || 'auto'
+    if (originalModel) normalizeOptions(originalModel)
+    else {
+      if (!effectiveModel.value && models.value[0]) normalizeOptions(models.value[0])
+      error.value = t('drawing.taskModelChanged')
+    }
+    if (mode.value === 'edit') {
+      const refs = message.assets.filter(asset => asset.kind === 'reference')
+      if (!refs.length) error.value = t('drawing.noUpload')
+      const restored = await Promise.all(refs.map(async asset => {
+        const blob = await drawingAPI.image(asset.id)
+        return new File([blob], `${asset.id}.${asset.content_type.split('/')[1]}`, { type: asset.content_type })
+      }))
+      if (!isCurrent()) return
+      uploads.value.forEach(upload => URL.revokeObjectURL(upload.url))
+      uploads.value = restored.map(file => ({ file, url: URL.createObjectURL(file) }))
+    }
+    if (isCurrent()) {
+      restoring.value = false
+      await nextTick(); if (isCurrent()) promptInput.value?.focus()
+    }
+  } catch (e) { if (isCurrent()) error.value = drawingError(e) }
+  finally { if (restoration === restorationSequence) restoring.value = false }
+}
+async function openTask(task: DrawingTask, reuse = false) {
+  const draft = draftSignature()
+  const loaded = await selectConversation(task.request.conversation_id)
+  if (!loaded) return
+  if (reuse) { if (draft === draftSignature()) await reuseMessage(task); return }
+  const sequence = messageSequence
+  try {
+    // Keep history contiguous when opening a task older than the latest page.
+    while (!messages.value.some(message => message.id === task.id) && hasOlder.value) {
+      const before = messages.value[0]?.seq
+      if (!before || before <= task.seq) break
+      const older = await drawingAPI.messages(task.request.conversation_id, before)
+      if (!alive || selectedId.value !== task.request.conversation_id || sequence !== messageSequence) return
+      const existing = new Set(messages.value.map(message => message.id))
+      messages.value = [...older.filter(message => !existing.has(message.id)), ...messages.value].sort((a, b) => a.seq - b.seq)
+      hasOlder.value = older.length === 100
+      if (!older.length || older[0].seq >= before) break
+    }
+    await nextTick(); document.getElementById(`drawing-message-${task.id}`)?.scrollIntoView({ block: 'center' })
+  } catch (e) { error.value = drawingError(e) }
+}
 async function scrollBottom() { await nextTick(); if (historyElement.value) historyElement.value.scrollTop = historyElement.value.scrollHeight }
 async function submit() {
   if (!canSend.value) return
+  const draft = draftSignature()
+  let sequence = messageSequence
+  // Snapshot before the first await: edits made during admission belong to the next task.
+  const references = mode.value === 'edit' ? [...uploads.value] : []
+  const files = references.map(upload => upload.file)
+  const payload = { conversation_id: selectedId.value, api_key_id: Number(keyId.value), mode: mode.value, prompt: prompt.value.trim(), options: { ...options } }
+  // Hidden custom inputs can contain an unfinished draft; the server expects integers.
+  if (payload.options.ratio !== 'custom') {
+    payload.options.custom_width = 1
+    payload.options.custom_height = 1
+  }
   submitting.value = true; error.value = ''
   try {
-    if (!selectedId.value) { const conversation = await drawingAPI.createConversation(); conversations.value.unshift(conversation); selectedId.value = conversation.id }
-    const files = mode.value === 'edit' ? uploads.value.map(u => u.file) : []
-    const payload = { conversation_id: selectedId.value, api_key_id: Number(keyId.value), mode: mode.value, prompt: prompt.value.trim(), options: { ...options } }
-    const signature = JSON.stringify([payload, files.map(file => [file.name, file.size, file.lastModified])])
+    if (!payload.conversation_id) {
+      const conversation = await drawingAPI.createConversation()
+      if (!alive) return
+      payload.conversation_id = conversation.id
+      rememberConversation(conversation)
+      if (sequence === messageSequence && !selectedId.value) {
+        selectedId.value = conversation.id
+        sequence = ++messageSequence
+        writeDrawingCache('selectedConversation', conversation.id)
+      }
+    }
+    // Local upload identities distinguish different bytes with identical file metadata.
+    const signature = JSON.stringify([payload, references.map(upload => upload.url)])
     if (retryRequest?.signature !== signature) retryRequest = { signature, id: crypto.randomUUID() }
     const request: DrawingRequest = { ...payload, id: retryRequest.id }
     await drawingAPI.generate(request, files)
     retryRequest = null
-    if (selectedId.value === request.conversation_id && prompt.value.trim() === request.prompt) {
+    if (!alive) return
+    if (selectedId.value === request.conversation_id && sequence === messageSequence && draft === draftSignature()) {
       prompt.value = ''; uploads.value.forEach(u => URL.revokeObjectURL(u.url)); uploads.value = []
     }
     await refreshCurrent(); await loadConversations(); await scrollBottom()
-  } catch (e) { error.value = drawingError(e); try { await refreshCurrent() } catch { /* preserve original error */ } }
+  } catch (e) { if (alive) { error.value = drawingError(e); if ((e as { status?: number })?.status === 404) forgetConversation(payload.conversation_id); try { await refreshCurrent() } catch { /* preserve original error */ } } }
   finally { submitting.value = false }
 }
 async function loadKeys() {
@@ -286,7 +459,7 @@ onBeforeUnmount(() => { alive = false; clearTimeout(pollTimer); uploads.value.fo
 
 <style scoped>
 .drawing-workspace { --surface:#fff; --soft:#f7f8fb; --line:#e9ebf1; --ink:#273348; --muted:#939bab; display:flex; height:calc(100dvh - 144px); min-height:600px; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:22px; overflow:hidden; box-shadow:0 12px 40px #465b8a06; }
-:global(.dark) .drawing-workspace { --surface:#141b2a; --soft:#1b2435; --line:#2a3446; --ink:#e1e7ef; --muted:#95a0b4; }
+.dark .drawing-workspace { --surface:#141b2a; --soft:#1b2435; --line:#2a3446; --ink:#e1e7ef; --muted:#95a0b4; }
 button,textarea,select,input { font:inherit; } button:disabled { opacity:.45; cursor:not-allowed; } button:focus-visible,a:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid #879fff; outline-offset:3px; }
 .conversation-panel { flex:0 0 20%; min-width:180px; display:flex; flex-direction:column; background:var(--soft); border-right:1px solid var(--line); padding:22px 12px 16px; }
 .conversation-heading { display:flex; align-items:center; justify-content:space-between; padding:0 10px 18px; font-size:14px; font-weight:600; }
@@ -308,4 +481,17 @@ button,textarea,select,input { font:inherit; } button:disabled { opacity:.45; cu
 @media(max-width:900px){ .drawing-workspace { height:calc(100dvh - 110px); min-height:550px; }.conversation-panel { min-width:155px; }.chat-heading { padding:15px 20px; }.chat-history { padding:20px; }.composer-wrap { padding:0 20px 15px; }.mode-tabs button { padding:8px 12px; }.settings-panel { gap:10px; padding:14px; }.model-summary { display:none; } }
 @media(max-width:640px){ .drawing-workspace { position:relative; border-radius:16px; height:calc(100dvh - 106px); min-height:520px; }.conversation-panel { display:none; }.conversation-panel.mobile-open { display:flex; position:absolute; z-index:20; inset:59px auto 0 0; width:75%; box-shadow:12px 0 30px #0002; }.mobile-conversations { display:flex; }.chat-heading { padding:10px 12px; }.chat-history { padding:15px; }.composer-wrap { padding:0 12px 12px; }.settings-panel { grid-template-columns:repeat(2,minmax(0,1fr)); }.empty-state h2 { font-size:23px; }.input-row { gap:8px; }.input-row textarea { padding:12px; }.send-button { width:44px; height:44px; }.key-row select { max-width:75%; }.conversation-delete { opacity:1; }.welcome-chips { gap:5px; }.welcome-chips span { padding:5px 9px; } }
 @media(prefers-reduced-motion:reduce){.pulse-dot,.progress-shimmer{animation:none}.chat-history{scroll-behavior:auto}}
+.conversation-panel { flex:0 0 185px; min-width:0; }
+.chat-panel { display:grid; grid-template-columns:minmax(280px,330px) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+.chat-heading { grid-column:1/-1; gap:12px; flex-wrap:wrap; padding:16px 20px; }
+.workspace-navigation,.workspace-tabs { display:flex; align-items:center; gap:12px; }.workspace-tabs { gap:3px; padding:3px; border-radius:10px; background:var(--soft); }.workspace-tabs button { padding:7px 11px; border-radius:8px; font-size:12px; color:var(--muted); }.workspace-tabs button.active { color:#5b73b9; background:var(--surface); box-shadow:0 1px 5px #00000008; }
+.dark .workspace-tabs button.active { color:#b4c6ff; }
+.chat-history,.task-panel { grid-column:2; grid-row:2; }.chat-history { padding:24px; }
+.composer-wrap { grid-column:1; grid-row:2; min-height:0; overflow:auto; border-right:1px solid var(--line); padding:20px 18px; background:var(--soft); }
+.composer-fields { min-width:0; }
+.parameters-heading { font-size:15px; font-weight:600; margin-bottom:18px; }.settings-panel { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 10px; border:0; border-radius:0; padding:0; max-height:none; overflow:visible; background:transparent; }.settings-panel>div:first-child { grid-column:1/-1; }.settings-panel label { font-size:12px; }.size-hint { font-size:11px; line-height:1.6; }
+.composer { padding-top:15px; }.mode-tabs { width:100%; border:1px solid var(--line); }.mode-tabs button { flex:1; font-size:12px; padding:8px; }.key-row { flex-wrap:wrap; }.key-row label { width:100%; }.key-row select { width:100%; max-width:100%; padding:8px; }.model-summary { display:none; }
+.input-row { flex-wrap:wrap; gap:10px; }.input-row textarea { flex-basis:100%; width:100%; min-height:110px; max-height:240px; border-radius:11px; padding:12px; }.send-button { width:100%; height:43px; border-radius:10px; gap:8px; font-size:13px; background:#668aeb; }.send-button svg { width:18px; height:18px; }.composer-caption { flex-wrap:wrap; }
+@media(max-width:1100px) { .drawing-workspace { position:relative; }.conversation-panel { display:none; }.conversation-panel.mobile-open { display:flex; position:absolute; z-index:20; inset:65px auto 0 0; width:240px; box-shadow:12px 0 30px #0002; }.mobile-conversations { display:flex; } }
+@media(max-width:760px) { .drawing-workspace { height:auto; min-height:0; overflow:visible; }.chat-panel { display:flex; flex-direction:column; }.chat-heading { order:0; padding:12px; }.workspace-navigation { gap:8px; flex-wrap:wrap; }.workspace-tabs button { padding:7px 9px; }.composer-wrap { order:1; overflow:visible; border-right:0; border-bottom:1px solid var(--line); padding:18px 14px; }.chat-history,.task-panel { order:2; min-height:300px; overflow:visible; }.chat-history { padding:20px 14px; }.show-tasks .composer-wrap { display:none; }.conversation-panel.mobile-open { bottom:auto; max-height:65vh; width:80%; }.parameters-heading { margin-bottom:14px; }.settings-panel { gap:12px; }.settings-panel>div:first-child { grid-column:1/-1; } }
 </style>
