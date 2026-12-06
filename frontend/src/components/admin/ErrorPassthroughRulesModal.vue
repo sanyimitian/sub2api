@@ -6,6 +6,7 @@
     @close="$emit('close')"
   >
     <div class="space-y-4">
+      <UpstreamErrorMessageAllowlist v-if="show" />
       <!-- Header -->
       <div class="flex items-center justify-between">
         <p class="text-sm text-gray-500 dark:text-gray-400">
@@ -439,6 +440,7 @@ import type { ErrorPassthroughRule } from '@/api/admin/errorPassthrough'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
+import UpstreamErrorMessageAllowlist from './UpstreamErrorMessageAllowlist.vue'
 
 const props = defineProps<{
   show: boolean

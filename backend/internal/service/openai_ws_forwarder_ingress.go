@@ -1284,7 +1284,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(clientMessage); changed {
 						clientMessage = rewritten
 					}
-					if stripped, ok := stripOpenAISafetyReviewDetailsForClient(clientMessage); ok {
+					if stripped, ok := sanitizeOpenAIErrorEventForClient(clientMessage, eventType); ok {
 						clientMessage = stripped
 					}
 				}

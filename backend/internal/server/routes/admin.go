@@ -826,6 +826,8 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 func registerErrorPassthroughRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	rules := admin.Group("/error-passthrough-rules")
 	{
+		rules.GET("/message-allowlist", h.Admin.ErrorPassthrough.GetMessageAllowlist)
+		rules.PUT("/message-allowlist", h.Admin.ErrorPassthrough.SaveMessageAllowlist)
 		rules.GET("", h.Admin.ErrorPassthrough.List)
 		rules.GET("/:id", h.Admin.ErrorPassthrough.GetByID)
 		rules.POST("", h.Admin.ErrorPassthrough.Create)

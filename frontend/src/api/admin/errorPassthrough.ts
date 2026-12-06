@@ -125,7 +125,23 @@ export async function toggleEnabled(id: number, enabled: boolean): Promise<Error
   return update(id, { enabled })
 }
 
+export interface UpstreamErrorMessageSettings {
+  messages: string[]
+}
+
+export async function getMessageAllowlist(): Promise<UpstreamErrorMessageSettings> {
+  const { data } = await apiClient.get<UpstreamErrorMessageSettings>('/admin/error-passthrough-rules/message-allowlist')
+  return data
+}
+
+export async function saveMessageAllowlist(messages: string[]): Promise<UpstreamErrorMessageSettings> {
+  const { data } = await apiClient.put<UpstreamErrorMessageSettings>('/admin/error-passthrough-rules/message-allowlist', { messages })
+  return data
+}
+
 export const errorPassthroughAPI = {
+  getMessageAllowlist,
+  saveMessageAllowlist,
   list,
   getById,
   create,

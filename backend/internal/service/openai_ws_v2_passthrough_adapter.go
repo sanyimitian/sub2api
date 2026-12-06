@@ -649,7 +649,7 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 		if normalized, changed := normalizeCompletedImageGenerationStatus(payload); changed {
 			payload = normalized
 		}
-		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(payload); ok {
+		if stripped, ok := sanitizeOpenAIErrorEventForClient(payload, gjson.GetBytes(payload, "type").String()); ok {
 			payload = stripped
 		}
 		if c.restoreResponseModel != nil {

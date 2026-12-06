@@ -1394,6 +1394,18 @@ export default {
 
     // Error Passthrough Rules
     errorPassthrough: {
+      allowlist: {
+        title: 'Chinese upstream error allowlist',
+        description: 'OpenAI / Responses upstream errors containing Chinese characters are shown as a generic error. Allowlisted messages retain their original text. Chinese text in normal responses is unaffected.',
+        placeholder: 'One complete error message per line',
+        hint: 'Exact whole-message match, ignoring surrounding whitespace. Up to 200 entries, 2000 characters each. Saving an empty list allows no Chinese upstream errors.',
+        save: 'Save and apply',
+        saved: 'Allowlist saved and applied',
+        loadFailed: 'Could not load the allowlist. Retry before editing.',
+        reload: 'Reload',
+        saveFailed: 'Could not save the allowlist. Please retry.',
+        invalid: 'Use at most 200 entries, each on one line and at most 2000 characters.'
+      },
       title: 'Error Passthrough Rules',
       description: 'Configure how upstream errors are returned to clients',
       createRule: 'Create Rule',

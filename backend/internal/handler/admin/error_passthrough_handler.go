@@ -11,12 +11,38 @@ import (
 
 // ErrorPassthroughHandler 处理错误透传规则的 HTTP 请求
 type ErrorPassthroughHandler struct {
-	service *service.ErrorPassthroughService
+	service  *service.ErrorPassthroughService
+	messages *service.UpstreamErrorMessageService
 }
 
 // NewErrorPassthroughHandler 创建错误透传规则处理器
-func NewErrorPassthroughHandler(service *service.ErrorPassthroughService) *ErrorPassthroughHandler {
-	return &ErrorPassthroughHandler{service: service}
+func NewErrorPassthroughHandler(rules *service.ErrorPassthroughService, messages *service.UpstreamErrorMessageService) *ErrorPassthroughHandler {
+	return &ErrorPassthroughHandler{service: rules, messages: messages}
+}
+
+func (h *ErrorPassthroughHandler) GetMessageAllowlist(c *gin.Context) {
+	settings, err := h.messages.Get(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, settings)
+}
+
+func (h *ErrorPassthroughHandler) SaveMessageAllowlist(c *gin.Context) {
+	var req struct {
+		Messages *[]string `json:"messages" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "messages must be an array of complete error messages")
+		return
+	}
+	settings, err := h.messages.Save(c.Request.Context(), *req.Messages)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, settings)
 }
 
 // CreateErrorPassthroughRuleRequest 创建规则请求

@@ -1388,6 +1388,18 @@ export default {
 
     // Error Passthrough Rules
     errorPassthrough: {
+      allowlist: {
+        title: '上游中文错误白名单',
+        description: 'OpenAI / Responses 上游错误消息含中文时，默认显示为通用错误。白名单内的消息保留原文，正常回复中的中文不受影响。',
+        placeholder: '每行填写一条完整的错误消息',
+        hint: '整条消息精确匹配，仅忽略首尾空白；最多 200 条，每条最多 2000 字。清空并保存表示不放行任何中文上游错误。',
+        save: '保存并生效',
+        saved: '白名单已保存并生效',
+        loadFailed: '白名单加载失败，请重试后再编辑。',
+        reload: '重新加载',
+        saveFailed: '白名单保存失败，请重试。',
+        invalid: '最多填写 200 条，每条必须为单行且不超过 2000 字。'
+      },
       title: '错误透传规则',
       description: '配置上游错误如何返回给客户端',
       createRule: '创建规则',

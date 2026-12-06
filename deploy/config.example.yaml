@@ -581,6 +581,16 @@ gateway:
   # Max bytes to log from upstream error body
   # 记录上游错误响应体的最大字节数
   log_upstream_error_body_max_bytes: 2048
+  # Exact messages exempt from the upstream Chinese-error display filter.
+  # 上游中文错误白名单默认值：整条消息精确匹配，仅忽略首尾空白。
+  # 后台「账号管理 → 错误透传规则 → 上游中文错误白名单」保存后立即生效，无需重启。
+  # 后台保存的值（包括空名单）优先于此默认值；仅修改此文件仍需重启。
+  # 仅保留消息原文，不改变错误状态、重试策略及其他字段的过滤。配置 [] 可清空。
+  upstream_error_message_allowlist:
+    - "该会话已被网络安全策略屏蔽，请开启新会话"
+    - "该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session"
+    - "当前请求因上游 CYB 被拒绝"
+    - "当前对话因上游 CYB 已锁定"
   # Cap for the downstream Retry-After header in seconds (default: 300)
   # 下发 Retry-After 的最大秒数，避免客户端按超长上游恢复时间长时间挂起（默认：300）
   retry_after_max_seconds: 300

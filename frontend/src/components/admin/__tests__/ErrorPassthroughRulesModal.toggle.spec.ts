@@ -21,7 +21,7 @@ async function openRules(enabled = true) {
     props: { show: false },
     global: { stubs: {
       BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' },
-      ConfirmDialog: true, Icon: true
+      ConfirmDialog: true, Icon: true, UpstreamErrorMessageAllowlist: true
     } }
   })
   await wrapper.setProps({ show: true })

@@ -480,6 +480,14 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if writeClientMessage == nil {
 		return nil, errors.New("client websocket writer is nil")
 	}
+	clientWriter := writeClientMessage
+	writeClientMessage = func(message []byte) error {
+		clientMessage, ok := sanitizeOpenAIErrorEventForClient(message, gjson.GetBytes(message, "type").String())
+		if !ok {
+			return errors.New("sanitize upstream websocket error")
+		}
+		return clientWriter(clientMessage)
+	}
 	responseModelObserver := &upstreamResponseModelObserver{}
 
 	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)

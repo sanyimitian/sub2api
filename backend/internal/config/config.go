@@ -1189,6 +1189,10 @@ type GatewayConfig struct {
 	LogUpstreamErrorBody bool `mapstructure:"log_upstream_error_body"`
 	// 上游错误响应体记录最大字节数（超过会截断）
 	LogUpstreamErrorBodyMaxBytes int `mapstructure:"log_upstream_error_body_max_bytes"`
+	// UpstreamErrorMessageAllowlist exempts exact messages from the upstream Han
+	// error-message filter until an admin saves the runtime allowlist. Surrounding
+	// whitespace is ignored; empty means none. Persisted admin settings take priority.
+	UpstreamErrorMessageAllowlist []string `mapstructure:"upstream_error_message_allowlist"`
 	// RetryAfterMaxSeconds 限制下发给客户端的 Retry-After 秒数（默认 300）：
 	// 上游或账号池给出的恢复时间可能长达数小时，客户端按原值冷却会长时间挂起。
 	RetryAfterMaxSeconds int `mapstructure:"retry_after_max_seconds"`
@@ -2540,6 +2544,12 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.log_upstream_error_body", true)
 	viper.SetDefault("gateway.log_upstream_error_body_max_bytes", 2048)
+	viper.SetDefault("gateway.upstream_error_message_allowlist", []string{
+		"该会话已被网络安全策略屏蔽，请开启新会话",
+		"该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session",
+		"当前请求因上游 CYB 被拒绝",
+		"当前对话因上游 CYB 已锁定",
+	})
 	viper.SetDefault("gateway.retry_after_max_seconds", 300)
 	viper.SetDefault("gateway.inject_beta_for_apikey", false)
 	viper.SetDefault("gateway.failover_on_400", false)

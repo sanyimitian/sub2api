@@ -875,6 +875,13 @@ func ProvideAPIKeyService(
 	return svc
 }
 
+// ProvideUpstreamErrorMessageService loads the saved policy before serving traffic.
+func ProvideUpstreamErrorMessageService(repo SettingRepository, notifier ErrorPassthroughCache, cfg *config.Config) *UpstreamErrorMessageService {
+	svc := NewUpstreamErrorMessageService(repo, notifier, cfg)
+	svc.start(30 * time.Second)
+	return svc
+}
+
 // ProviderSet is the Wire provider set for all services
 var ProviderSet = wire.NewSet(
 	// Core services
@@ -986,6 +993,7 @@ var ProviderSet = wire.NewSet(
 	NewUsageCache,
 	NewTotpService,
 	NewErrorPassthroughService,
+	ProvideUpstreamErrorMessageService,
 	NewTLSFingerprintProfileService,
 	ProvidePluginManager,
 	NewDigestSessionStore,

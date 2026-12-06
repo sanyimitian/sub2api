@@ -522,7 +522,7 @@ func openAICapacityShedClientMessage(upstreamMsg string, body []byte) string {
 	} {
 		candidate = sanitizeUpstreamErrorMessage(strings.TrimSpace(candidate))
 		if candidate != "" && isOpenAICapacityShedMessage(candidate) {
-			return candidate
+			return SanitizeUpstreamErrorMessageForClient(candidate)
 		}
 	}
 	return "Upstream service is temporarily overloaded, please retry later"
@@ -608,7 +608,8 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		if contentType == "" {
 			contentType = "application/json"
 		}
-		c.Data(resp.StatusCode, contentType, body)
+		clientBody, _ := sanitizeUpstreamErrorJSONForClient(body)
+		c.Data(resp.StatusCode, contentType, clientBody)
 		if cyberMsg == "" {
 			return nil, fmt.Errorf("openai cyber_policy: %d", resp.StatusCode)
 		}
@@ -809,7 +810,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		errMsg = "Upstream request failed"
 	}
 	if isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
-		errMsg = upstreamMsg
+		errMsg = SanitizeUpstreamErrorMessageForClient(upstreamMsg)
 	}
 
 	// Explicit upstream rate limits are the only status where the provider's
@@ -864,7 +865,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		if clientMsg == "" {
 			clientMsg = "Request blocked by upstream cyber-security policy"
 		}
-		writeError(c, resp.StatusCode, "invalid_request_error", clientMsg)
+		writeError(c, resp.StatusCode, "invalid_request_error", SanitizeUpstreamErrorMessageForClient(clientMsg))
 		if cyberMsg == "" {
 			return nil, fmt.Errorf("openai cyber_policy: %d", resp.StatusCode)
 		}
@@ -982,6 +983,6 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	}
 
 	SetUpstreamRateLimitRetryAfter(c, resp.StatusCode, resp.Header, body, s.cfg)
-	writeError(c, resp.StatusCode, errType, upstreamMsg)
+	writeError(c, resp.StatusCode, errType, SanitizeUpstreamErrorMessageForClient(upstreamMsg))
 	return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 }

@@ -997,6 +997,7 @@ func writeOpenAIPassthroughStructuredErrorEnvelope(
 	if message == "" {
 		message = "Upstream request failed"
 	}
+	message = SanitizeUpstreamErrorMessageForClient(message)
 	errorPayload["message"] = message
 
 	// compact 心跳已把响应头提交为 200 时，错误只能以 response.failed 终止事件
@@ -2247,6 +2248,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		if clientDisconnected || !writePendingLines() {
 			return
 		}
+		s.recordOpenAIStreamUpstreamError(c, account, true, upstreamRequestID, "stream_failed", bareErrorPayload, failedMessage)
 		if _, err := fmt.Fprint(w, buildOpenAIResponseFailedSSE(responseID, originalModel, createdAtTracker.Value(), bareErrorPayload, failedMessage)); err != nil {
 			clientDisconnected = true
 			return
@@ -2634,6 +2636,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	if err != nil {
 		return nil, fmt.Errorf("restore OpenAI Responses client tools: %w", err)
 	}
+	body = sanitizeOpenAIFailedResponseForClient(body)
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
 		c.Data(resp.StatusCode, contentType, body)
 	}

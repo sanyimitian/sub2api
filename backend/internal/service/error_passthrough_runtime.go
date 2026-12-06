@@ -108,7 +108,7 @@ func applyErrorPassthroughRuleDetailed(
 		status = *rule.ResponseCode
 	}
 
-	errMsg = extractMessage(responseBody)
+	errMsg = SanitizeUpstreamErrorMessageForClient(extractMessage(responseBody))
 	if !rule.PassthroughBody && rule.CustomMessage != nil {
 		errMsg = *rule.CustomMessage
 	}
