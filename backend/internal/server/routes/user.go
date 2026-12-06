@@ -33,6 +33,15 @@ func RegisterUserRoutes(
 	// 用户管理面变更类操作入审计（含 TOTP 启用/禁用、step-up 验证、密码修改等安全事件）
 	authenticated.Use(gin.HandlerFunc(auditLog))
 	registerUserModelBenchmarkRoutes(authenticated, benchmarkHandler)
+	if h.Support != nil {
+		support := authenticated.Group("/support")
+		support.GET("/messages", h.Support.Messages(false))
+		support.POST("/messages", h.Support.Send(false, false))
+		support.POST("/images", h.Support.Send(false, true))
+		support.GET("/images/:id", h.Support.Image(false))
+		support.GET("/unread", h.Support.Unread(false))
+		support.POST("/read", h.Support.Read(false))
+	}
 	if h.Drawing != nil {
 		drawing := authenticated.Group("/drawing")
 		drawing.Use(h.Drawing.RequireEnabled)

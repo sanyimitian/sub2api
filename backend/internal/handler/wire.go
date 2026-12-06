@@ -211,6 +211,7 @@ func ProvideHandlers(
 	modelPlazaHandler *ModelPlazaHandler,
 	asyncImageHandler *AsyncImageHandler,
 	drawingHandler *DrawingHandler,
+	supportHandler *SupportHandler,
 	batchImageHandler *BatchImageHandler,
 	publicTransitHandler *PublicTransitHandler,
 	_ *service.IdempotencyCoordinator,
@@ -240,6 +241,7 @@ func ProvideHandlers(
 		ModelPlaza:          modelPlazaHandler,
 		AsyncImage:          asyncImageHandler,
 		Drawing:             drawingHandler,
+		Support:             supportHandler,
 		BatchImage:          batchImageHandler,
 		PublicTransit:       publicTransitHandler,
 		MCPOAuth:            mcpOAuthHandler,
@@ -271,6 +273,7 @@ var ProviderSet = wire.NewSet(
 	NewModelPlazaHandler,
 	NewAsyncImageHandler,
 	NewDrawingHandler,
+	NewSupportHandler,
 	ProvideBatchImageHandler,
 	NewPublicTransitHandler,
 

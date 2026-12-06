@@ -32,6 +32,16 @@ func RegisterAdminRoutes(
 	admin.Use(middleware.AdminComplianceGuard(settingService))
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
+	if h.Support != nil {
+		support := admin.Group("/support")
+		support.GET("/conversations", h.Support.Inbox)
+		support.GET("/unread", h.Support.Unread(true))
+		support.GET("/images/:id", h.Support.Image(true))
+		support.GET("/conversations/:user/messages", h.Support.Messages(true))
+		support.POST("/conversations/:user/messages", h.Support.Send(true, false))
+		support.POST("/conversations/:user/images", h.Support.Send(true, true))
+		support.POST("/conversations/:user/read", h.Support.Read(true))
+	}
 	if h.Drawing != nil {
 		admin.GET("/drawing/settings", h.Drawing.Settings)
 		admin.PUT("/drawing/settings", h.Drawing.Settings)

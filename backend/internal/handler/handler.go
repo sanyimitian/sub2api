@@ -71,6 +71,7 @@ type Handlers struct {
 	ModelPlaza          *ModelPlazaHandler
 	AsyncImage          *AsyncImageHandler
 	Drawing             *DrawingHandler
+	Support             *SupportHandler
 	BatchImage          *BatchImageHandler
 	PublicTransit       *PublicTransitHandler
 	MCPOAuth            *MCPOAuthHandler

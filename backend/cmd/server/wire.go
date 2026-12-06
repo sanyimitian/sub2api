@@ -108,6 +108,7 @@ func provideCleanup(
 	geminiCachedContent *service.GeminiCachedContentService,
 	batchImageCleanup *service.BatchImageCleanupService,
 	drawingService *service.DrawingService,
+	supportService *service.SupportService,
 	batchImageWorker *service.BatchImageWorkerRuntime,
 	pricing *service.PricingService,
 	emailQueue *service.EmailQueueService,
@@ -289,6 +290,12 @@ func provideCleanup(
 			{"DrawingService", func() error {
 				if drawingService != nil {
 					drawingService.Stop()
+				}
+				return nil
+			}},
+			{"SupportService", func() error {
+				if supportService != nil {
+					supportService.Stop()
 				}
 				return nil
 			}},
