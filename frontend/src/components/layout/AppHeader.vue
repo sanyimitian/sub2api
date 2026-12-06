@@ -216,10 +216,8 @@
                     />
                   </svg>
                   <span>{{ t('common.contactSupport') }}:</span>
-                  <span class="font-medium text-gray-700 dark:text-gray-300">{{
-                    contactInfo
-                  }}</span>
                 </div>
+                <p class="mt-1.5 select-text whitespace-pre-wrap break-words text-sm font-medium leading-6 text-gray-700 dark:text-gray-300">{{ contactInfo }}</p>
               </div>
 
               <div v-if="showOnboardingButton" class="border-t border-gray-100 py-1 dark:border-dark-700">

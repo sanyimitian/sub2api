@@ -173,7 +173,7 @@
             >
               <Icon name="infoCircle" size="md" class="text-primary-600 dark:text-primary-400" />
             </div>
-            <div class="flex-1">
+            <div class="min-w-0 flex-1">
               <h3 class="text-sm font-semibold text-primary-800 dark:text-primary-300">
                 {{ t('redeem.aboutCodes') }}
               </h3>
@@ -186,10 +186,8 @@
                   {{ t('redeem.codeRule3') }}
                   <span
                     v-if="contactInfo"
-                    class="ml-1.5 inline-flex items-center rounded-md bg-primary-200/50 px-2 py-0.5 text-xs font-medium text-primary-800 dark:bg-primary-800/40 dark:text-primary-200"
-                  >
-                    {{ contactInfo }}
-                  </span>
+                    class="mt-1.5 block w-fit max-w-full select-text whitespace-pre-wrap break-words rounded-md bg-primary-200/50 px-3 py-1.5 text-sm font-medium leading-6 text-primary-800 dark:bg-primary-800/40 dark:text-primary-200"
+                  >{{ contactInfo }}</span>
                 </li>
                 <li>{{ t('redeem.codeRule4') }}</li>
               </ul>

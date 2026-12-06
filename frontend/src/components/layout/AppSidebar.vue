@@ -192,7 +192,7 @@
           role="tooltip"
           class="invisible absolute bottom-full left-0 z-50 w-64 max-w-[calc(100vw-2rem)] pb-2 opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
         >
-          <div class="select-text whitespace-pre-wrap break-words rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-700 shadow-lg dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200">{{ contactInfo }}</div>
+          <div class="select-text whitespace-pre-wrap break-words rounded-xl border border-gray-200 bg-white p-3 text-sm leading-6 text-gray-700 shadow-lg dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200">{{ contactInfo }}</div>
         </div>
       </div>
 

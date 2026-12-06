@@ -19,15 +19,15 @@
         v-if="contactInfo"
         class="card border-primary-200 bg-primary-50 p-6 dark:bg-primary-900/20"
       >
-        <div class="flex items-center gap-4">
-          <div class="rounded-xl bg-primary-100 p-3 text-primary-600">
+        <div class="flex items-start gap-4">
+          <div class="shrink-0 rounded-xl bg-primary-100 p-3 text-primary-600">
             <Icon name="chat" size="lg" />
           </div>
-          <div>
+          <div class="min-w-0 flex-1">
             <h3 class="font-semibold text-primary-800 dark:text-primary-200">
               {{ t('common.contactSupport') }}
             </h3>
-            <p class="text-sm font-medium">{{ contactInfo }}</p>
+            <p class="mt-1 select-text whitespace-pre-wrap break-words text-sm font-medium leading-6">{{ contactInfo }}</p>
           </div>
         </div>
       </div>

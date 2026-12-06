@@ -6690,17 +6690,20 @@
               <!-- Contact Info -->
               <div>
                 <label
+                  for="contact-info"
                   class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                 >
                   {{ t("admin.settings.site.contactInfo") }}
                 </label>
-                <input
+                <textarea
+                  id="contact-info"
                   v-model="form.contact_info"
-                  type="text"
-                  class="input"
+                  rows="4"
+                  class="input resize-y leading-6"
+                  aria-describedby="contact-info-hint"
                   :placeholder="t('admin.settings.site.contactInfoPlaceholder')"
                 />
-                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                <p id="contact-info-hint" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.site.contactInfoHint") }}
                 </p>
               </div>
