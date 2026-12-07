@@ -35,6 +35,18 @@ let inboxOffset = 0
 let moved = false
 let drag: { x: number; y: number; right: number; bottom: number; pointer: number } | undefined
 const title = computed(() => admin.value ? t('support.inbox') : t('support.title'))
+// Display-only schedule in Beijing time; this does not track agent presence.
+const supportHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', hourCycle: 'h23' })
+const withinWorkingHours = ref(Number(supportHour.format(Date.now())) >= 7)
+let availabilityTimer: ReturnType<typeof setTimeout> | undefined
+function refreshAvailability() {
+  clearTimeout(availabilityTimer)
+  const now = Date.now()
+  withinWorkingHours.value = Number(supportHour.format(now)) >= 7
+  if (!controller.signal.aborted && !admin.value && document.visibilityState !== 'hidden') {
+    availabilityTimer = setTimeout(refreshAvailability, 60000 - now % 60000)
+  }
+}
 function clampPosition() {
   position.value = { right: Math.max(8, Math.min(position.value.right, window.innerWidth - 144)), bottom: Math.max(8, Math.min(position.value.bottom, window.innerHeight - 64)) }
 }
@@ -61,6 +73,7 @@ async function toggle(e: MouseEvent) {
   if (moved && e.detail !== 0) { moved = false; return }
   opened.value = !opened.value
   if (opened.value) {
+    refreshAvailability()
     await nextTick(); close.value?.focus()
     if (admin.value) void loadInbox()
     void refreshUnread()
@@ -113,7 +126,7 @@ async function refreshUnread() {
   }
 }
 function schedule() { clearTimeout(timer); if (!controller.signal.aborted && document.visibilityState !== 'hidden' && auth.isAuthenticated) timer = setTimeout(async () => { await refreshUnread(); schedule() }, 15000) }
-function foreground() { clearTimeout(timer); if (document.visibilityState !== 'hidden') void refreshUnread().finally(schedule) }
+function foreground() { refreshAvailability(); clearTimeout(timer); if (document.visibilityState !== 'hidden') void refreshUnread().finally(schedule) }
 function changed() { void refreshUnread(); if (admin.value) void loadInbox() }
 onMounted(() => {
   try {
@@ -124,7 +137,7 @@ onMounted(() => {
   window.addEventListener('resize', clampPosition)
   document.addEventListener('visibilitychange', foreground)
 })
-onBeforeUnmount(() => { controller.abort(); clearTimeout(timer); window.removeEventListener('resize', clampPosition); document.removeEventListener('visibilitychange', foreground) })
+onBeforeUnmount(() => { controller.abort(); clearTimeout(timer); clearTimeout(availabilityTimer); window.removeEventListener('resize', clampPosition); document.removeEventListener('visibilitychange', foreground) })
 </script>
 <template>
     <button ref="fab" type="button" class="support-fab" :style="{ right: `${position.right}px`, bottom: `${position.bottom}px` }" :aria-label="title" :title="t('support.drag')" :aria-expanded="opened" aria-controls="support-window" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @click="toggle">
@@ -133,7 +146,21 @@ onBeforeUnmount(() => { controller.abort(); clearTimeout(timer); window.removeEv
     </button>
     <section v-show="opened" id="support-window" class="support-window" :class="{ 'support-admin': admin }" role="dialog" :aria-label="title" @keydown.esc="dismiss">
       <header class="support-header">
-        <div><h2>{{ title }}</h2><p>{{ t(admin ? 'support.adminSubtitle' : 'support.subtitle') }}</p></div>
+        <div class="support-header-info">
+          <div class="support-heading">
+            <h2>{{ title }}</h2>
+            <span v-if="!admin" class="support-status" :class="withinWorkingHours ? 'support-online' : 'support-offline'" role="status">
+              <span v-if="withinWorkingHours" class="support-online-dot" aria-hidden="true"></span>
+              <span v-else aria-hidden="true">🌙</span>
+              {{ t(withinWorkingHours ? 'support.online' : 'support.offline') }}
+            </span>
+          </div>
+          <p>{{ t(admin ? 'support.adminSubtitle' : 'support.subtitle') }}</p>
+          <p v-if="!admin" class="support-hours">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span>{{ t('support.workingHours') }}</span>
+          </p>
+        </div>
         <button ref="close" type="button" :aria-label="t('support.close')" @click="dismiss">×</button>
       </header>
       <div v-if="!auth.isAuthenticated" class="support-login"><p>{{ t('support.loginHint') }}</p><RouterLink to="/login" @click="dismiss">{{ t('support.login') }}</RouterLink></div>
@@ -159,10 +186,18 @@ onBeforeUnmount(() => { controller.abort(); clearTimeout(timer); window.removeEv
 .support-fab { position:fixed; z-index:55; display:flex; align-items:center; justify-content:center; gap:9px; width:136px; height:52px; border-radius:28px; color:#fff; background:#4f46e5; box-shadow:0 6px 24px #4f46e540; font-size:13px; font-weight:600; touch-action:none; user-select:none; cursor:grab; }
 .support-fab:active { cursor:grabbing; }.support-fab svg { width:23px; height:23px; }.support-fab:focus-visible { outline:3px solid #a5b4fc; outline-offset:3px; }
 .support-badge { position:absolute; top:-5px; right:0; border:2px solid white; min-width:23px; padding:2px 5px; border-radius:14px; background:#ef4444; color:white; font-size:11px; }
-.support-window { --support-bg:#f8fafc; --support-card:#fff; --support-line:#e2e8f0; position:fixed; z-index:56; right:20px; bottom:88px; width:400px; max-width:calc(100vw - 24px); height:600px; max-height:calc(100dvh - 112px); display:flex; flex-direction:column; border:1px solid var(--support-line); border-radius:20px; background:var(--support-card); color:#1e293b; overflow:hidden; box-shadow:0 16px 70px #0f172a30; }
+.support-window { --support-bg:#f8fafc; --support-card:#fff; --support-line:#e2e8f0; --support-muted:#64748b; position:fixed; z-index:56; right:20px; bottom:88px; width:400px; max-width:calc(100vw - 24px); height:600px; max-height:calc(100dvh - 112px); display:flex; flex-direction:column; border:1px solid var(--support-line); border-radius:20px; background:var(--support-card); color:#1e293b; overflow:hidden; box-shadow:0 16px 70px #0f172a30; }
 .support-admin { width:760px; }
-:global(.dark .support-window) { --support-bg:#0f172a; --support-card:#1e293b; --support-line:#334155; color:#e2e8f0; }
+:global(.dark .support-window) { --support-bg:#0f172a; --support-card:#1e293b; --support-line:#334155; --support-muted:#94a3b8; color:#e2e8f0; }
 .support-header { display:flex; align-items:center; justify-content:space-between; padding:17px 20px; border-bottom:1px solid var(--support-line); flex-shrink:0; }.support-header h2 { font-size:15px; font-weight:700; }.support-header p { color:#94a3b8; font-size:11px; margin-top:3px; }.support-header button { font-size:28px; padding:0 4px; color:#94a3b8; }
+.support-header-info { min-width:0; }.support-heading { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+.support-status { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:600; line-height:1.2; }
+.support-online { background:#ecfdf5; color:#047857; }.support-offline { background:var(--support-bg); color:var(--support-muted); }
+.support-online-dot { width:6px; height:6px; flex-shrink:0; border-radius:50%; background:#10b981; animation:support-online-pulse 2.4s ease-out infinite; }
+.support-header .support-hours { display:flex; align-items:center; gap:5px; margin-top:7px; color:var(--support-muted); }.support-hours svg { width:13px; height:13px; flex-shrink:0; }
+:global(.dark .support-online) { background:#064e3b; color:#6ee7b7; }
+@keyframes support-online-pulse { 0% { box-shadow:0 0 0 0 #10b98150; } 75%,100% { box-shadow:0 0 0 5px #10b98100; } }
+@media(prefers-reduced-motion:reduce) { .support-online-dot { animation:none; } }
 .support-body { display:flex; flex:1; min-height:0; }.support-main { display:flex; flex-direction:column; flex:1; min-width:0; }.support-inbox { width:250px; flex-shrink:0; overflow:auto; border-right:1px solid var(--support-line); }.support-inbox-title { display:flex; justify-content:space-between; padding:14px; font-size:12px; color:#64748b; }.support-inbox-title button { color:#6366f1; }
 .support-conversation { display:block; position:relative; text-align:left; width:100%; padding:14px 36px 14px 14px; border-bottom:1px solid var(--support-line); }.support-conversation.selected { background:#6366f112; box-shadow:inset 3px 0 #6366f1; }.support-conversation strong,.support-conversation span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.support-conversation strong { font-size:12px; font-weight:600; }.support-conversation span { color:#64748b; font-size:12px; margin:5px 0; }.support-conversation small { font-size:10px; color:#94a3b8; }.support-conversation b { position:absolute; top:14px; right:8px; border-radius:10px; color:white; background:#ef4444; font-size:10px; padding:1px 5px; }
 .support-inbox-error { padding:12px; color:#dc2626; font-size:12px; }.support-inbox-empty,.support-pick { text-align:center; color:#94a3b8; font-size:13px; padding:40px 18px; }.support-more { display:block; margin:16px auto; font-size:12px; color:#6366f1; }.support-recipient { display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--support-line); font-size:12px; }.support-recipient span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.support-recipient button { font-size:20px; }

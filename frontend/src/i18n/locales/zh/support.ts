@@ -1,6 +1,7 @@
 export default {
   title: '在线客服', inbox: '客服消息', subtitle: '发送消息后，管理员会尽快回复', drag: '点击联系客服，拖动可调整位置',
   adminSubtitle: '查看用户消息，及时解答问题',
+  online: '在线', offline: '暂时离线，欢迎留言', workingHours: '工作时间：每天 07:00–24:00',
   conversations: '用户会话', noConversations: '暂时没有客服消息', pickConversation: '选择左侧会话开始回复',
   newMessages: '客服有 {count} 条未读消息', loginHint: '登录后即可向管理员发送消息', login: '前往登录',
   close: '关闭', back: '返回会话列表', refresh: '刷新', more: '更多会话', loading: '加载中…', retry: '重试',

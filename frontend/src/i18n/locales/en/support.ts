@@ -1,6 +1,7 @@
 export default {
   title: 'Support', inbox: 'Support inbox', subtitle: 'Send a message and an administrator will reply', drag: 'Click for support, drag to move',
   adminSubtitle: 'Read customer messages and send replies',
+  online: 'Online', offline: 'Temporarily offline, leave a message', workingHours: 'Support hours: daily 07:00–24:00',
   conversations: 'Conversations', noConversations: 'No support messages yet', pickConversation: 'Select a conversation to reply',
   newMessages: '{count} unread support messages', loginHint: 'Sign in to message an administrator', login: 'Sign in',
   close: 'Close', back: 'Back to conversations', refresh: 'Refresh', more: 'More conversations', loading: 'Loading…', retry: 'Retry',
