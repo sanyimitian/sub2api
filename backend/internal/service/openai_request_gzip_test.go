@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +34,10 @@ func TestPrepareOpenAIRequestGzipRequiresExplicitAPIKeyCapability(t *testing.T) 
 			req, _ := http.NewRequest(http.MethodPost, "https://example.invalid/v1/responses", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			prepareOpenAIRequestGzip(req, tc.account)
-			if got := req.Header.Get("Content-Encoding") == "gzip"; got != tc.want {
+			got, configured := pkghttputil.RequestGzipPreference(req)
+			require.Equal(t, tc.account != nil && tc.account.Platform == PlatformOpenAI && tc.account.Type == AccountTypeAPIKey, configured)
+			require.Empty(t, req.Header.Get("Content-Encoding"), "compression must wait until the transport boundary")
+			if got != tc.want {
 				t.Fatalf("gzip = %v, want %v", got, tc.want)
 			}
 		})
@@ -46,6 +50,11 @@ type gzipTransportTestUpstream struct {
 }
 
 func (u *gzipTransportTestUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	// Emulate an upstream that honors the preference. The repository tests cover
+	// the real transport's precedence, redirects, HTTP/2 and byte accounting.
+	if enabled, _ := pkghttputil.RequestGzipPreference(req); enabled {
+		pkghttputil.GzipJSONRequest(req)
+	}
 	return u.client.Do(req)
 }
 

@@ -59,7 +59,7 @@ func TestGzipJSONRequestPreservesBodyAndRedirectReplay(t *testing.T) {
 	if borrowedHeader.Get("Content-Encoding") != "" {
 		t.Fatal("compression mutated shared headers")
 	}
-	if RequestBodyBytesBeforeGzip(req) != int64(len(original)) {
+	if OriginalRequestBodyBytes(req) != int64(len(original)) {
 		t.Fatal("original size not preserved for diagnostics")
 	}
 	if GzipJSONRequest(req) {
@@ -78,17 +78,20 @@ func TestGzipJSONRequestPreservesBodyAndRedirectReplay(t *testing.T) {
 func TestGzipJSONRequestLeavesUnsupportedRequestsReadable(t *testing.T) {
 	body := []byte(strings.Repeat("a", minGzipRequestBytes))
 	cases := map[string]func(*http.Request){
-		"small":        func(r *http.Request) { r.ContentLength = minGzipRequestBytes - 1 },
-		"oversized":    func(r *http.Request) { r.ContentLength = maxGzipRequestBytes + 1 },
-		"unknown size": func(r *http.Request) { r.ContentLength = -1 },
-		"no replay":    func(r *http.Request) { r.GetBody = nil },
-		"not JSON":     func(r *http.Request) { r.Header.Set("Content-Type", "multipart/form-data") },
-		"encoded":      func(r *http.Request) { r.Header.Set("Content-Encoding", "zstd") },
-		"digest":       func(r *http.Request) { r.Header.Set("Content-Digest", "sha-256=:signed:") },
-		"signature":    func(r *http.Request) { r.Header.Set("Signature-Input", "signed") },
-		"chunked":      func(r *http.Request) { r.TransferEncoding = []string{"chunked"} },
-		"trailers":     func(r *http.Request) { r.Trailer = http.Header{"Digest": []string{"signed"}} },
-		"GET":          func(r *http.Request) { r.Method = http.MethodGet },
+		"small":               func(r *http.Request) { r.ContentLength = minGzipRequestBytes - 1 },
+		"oversized":           func(r *http.Request) { r.ContentLength = maxGzipRequestBytes + 1 },
+		"unknown size":        func(r *http.Request) { r.ContentLength = -1 },
+		"no replay":           func(r *http.Request) { r.GetBody = nil },
+		"not JSON":            func(r *http.Request) { r.Header.Set("Content-Type", "multipart/form-data") },
+		"encoded":             func(r *http.Request) { r.Header.Set("Content-Encoding", "zstd") },
+		"wire casing encoded": func(r *http.Request) { r.Header["content-encoding"] = []string{"gzip"} },
+		"aws signature":       func(r *http.Request) { r.Header["authorization"] = []string{"AWS4-HMAC-SHA256 signed"} },
+		"aws digest":          func(r *http.Request) { r.Header["x-amz-content-sha256"] = []string{"signed"} },
+		"digest":              func(r *http.Request) { r.Header.Set("Content-Digest", "sha-256=:signed:") },
+		"signature":           func(r *http.Request) { r.Header.Set("Signature-Input", "signed") },
+		"chunked":             func(r *http.Request) { r.TransferEncoding = []string{"chunked"} },
+		"trailers":            func(r *http.Request) { r.Trailer = http.Header{"Digest": []string{"signed"}} },
+		"GET":                 func(r *http.Request) { r.Method = http.MethodGet },
 		"replay error": func(r *http.Request) {
 			r.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("cannot replay") }
 		},
@@ -180,14 +183,22 @@ func TestGzipJSONRequestReadFailurePreservesOriginalRequest(t *testing.T) {
 	}
 }
 
-func TestRequestBodyBytesBeforeGzipDistinguishesUnknownAndEmpty(t *testing.T) {
+func TestOriginalRequestBodyBytesDistinguishesUnknownAndEmpty(t *testing.T) {
 	streamed, _ := http.NewRequest(http.MethodPost, "https://example.invalid", io.NopCloser(strings.NewReader("stream")))
-	if RequestBodyBytesBeforeGzip(streamed) != -1 {
+	if OriginalRequestBodyBytes(streamed) != -1 {
 		t.Fatal("unknown streamed length was reported as empty")
 	}
 	empty, _ := http.NewRequest(http.MethodPost, "https://example.invalid", bytes.NewReader(nil))
-	if RequestBodyBytesBeforeGzip(empty) != 0 {
+	if OriginalRequestBodyBytes(empty) != 0 {
 		t.Fatal("known empty request lost its zero length")
+	}
+	for _, body := range []io.ReadCloser{nil, http.NoBody} {
+		redirect := empty.Clone(empty.Context())
+		redirect.Body = body
+		SetOriginalRequestBodyBytes(redirect, 1024)
+		if OriginalRequestBodyBytes(redirect) != 0 {
+			t.Fatal("bodyless redirect retained the previous compressed body's original size")
+		}
 	}
 }
 

@@ -216,8 +216,9 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 		return nil, err
 	}
 
-	// 执行请求
+	// 执行请求（按配置对上游 JSON 请求体做 gzip 压缩）
 	client := s.httpClientForUpstreamRequest(entry.client, req)
+	client = s.httpClientWithGzip(client)
 	client = httpClientWithGrokAccessDeniedFallback(client)
 	resp, err := doUpstreamRequest(client, req, s.upstreamDrainTimeout())
 	if err != nil {
@@ -279,6 +280,7 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	}
 
 	client := s.httpClientForUpstreamRequest(entry.client, req)
+	client = s.httpClientWithGzip(client)
 	client = httpClientWithGrokAccessDeniedFallback(client)
 	resp, err := doUpstreamRequest(client, req, s.upstreamDrainTimeout())
 	if err != nil {
@@ -313,12 +315,7 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 	ctx, cancel := pkghttputil.NewUpstreamAttemptContext(req.Context(), drainTimeout)
 	if recorder := service.RequestTimingRecorderFromContext(ctx); recorder != nil {
 		recorder.BeginUpstreamAttempt()
-		bodyBytes := pkghttputil.RequestBodyBytesBeforeGzip(req)
-		wireBytes := req.ContentLength
-		if bodyBytes < 0 && wireBytes == 0 {
-			wireBytes = -1
-		}
-		recorder.SetUpstreamRequestBodyBytes(bodyBytes, wireBytes)
+		recordUpstreamRequestBodyBytes(req)
 		ctx = withRequestTimingTrace(ctx, recorder)
 	}
 	resp, err := servertiming.Do(client, req.WithContext(ctx))
@@ -329,6 +326,19 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 	decompressResponseBody(resp)
 	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+func recordUpstreamRequestBodyBytes(req *http.Request) {
+	if req == nil {
+		return
+	}
+	if recorder := service.RequestTimingRecorderFromContext(req.Context()); recorder != nil {
+		wireBytes := req.ContentLength
+		if wireBytes == 0 && req.Body != nil && req.Body != http.NoBody {
+			wireBytes = -1
+		}
+		recorder.SetUpstreamRequestBodyBytes(pkghttputil.OriginalRequestBodyBytes(req), wireBytes)
+	}
 }
 
 func withRequestTimingTrace(ctx context.Context, recorder *service.RequestTimingRecorder) context.Context {

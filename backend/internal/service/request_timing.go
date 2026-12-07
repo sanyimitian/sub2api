@@ -87,6 +87,8 @@ func (r *RequestTimingRecorder) SetUpstreamRequestBodyBytes(original, wire int64
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.snapshot.UpstreamRequestBodyBytes = nil
+	r.snapshot.UpstreamRequestWireBytes = nil
 	if original >= 0 {
 		r.snapshot.UpstreamRequestBodyBytes = &original
 	}

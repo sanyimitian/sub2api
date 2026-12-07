@@ -6,12 +6,11 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 )
 
-// Request compression is an account capability, not a default assumption about
-// OpenAI-compatible endpoints. OAuth/plugin transports keep their own wire format.
+// Carry the account preference to the transport without rewriting the body.
+// Missing/false is an explicit opt-out and overrides the host allowlist.
 func prepareOpenAIRequestGzip(request *http.Request, account *Account) {
-	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey ||
-		account.Extra["openai_request_gzip"] != true {
+	if request == nil || account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey {
 		return
 	}
-	pkghttputil.GzipJSONRequest(request)
+	*request = *pkghttputil.WithRequestGzipPreference(request, account.Extra["openai_request_gzip"] == true)
 }
