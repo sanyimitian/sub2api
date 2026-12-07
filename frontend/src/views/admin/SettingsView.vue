@@ -6945,6 +6945,20 @@
 
                   <label class="flex items-center gap-2 sm:col-span-2">
                     <input
+                      v-model="item.open_in_new_tab"
+                      type="checkbox"
+                      data-testid="custom-menu-open-in-new-tab"
+                    />
+                    <span class="text-sm text-gray-700 dark:text-gray-300">
+                      {{ t("admin.settings.customMenu.openInNewTab") }}
+                    </span>
+                  </label>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 sm:col-span-2">
+                    {{ t("admin.settings.customMenu.openInNewTabHint") }}
+                  </p>
+
+                  <label v-if="!item.open_in_new_tab" class="flex items-center gap-2 sm:col-span-2">
+                    <input
                       v-model="item.hide_open_button"
                       type="checkbox"
                       data-testid="custom-menu-hide-open-button"
@@ -10008,6 +10022,7 @@ const form = reactive<SettingsForm>({
     visibility: "user" | "admin";
     sort_order: number;
     hide_open_button?: boolean;
+    open_in_new_tab?: boolean;
   }>,
   custom_endpoints: [] as Array<{
     name: string;

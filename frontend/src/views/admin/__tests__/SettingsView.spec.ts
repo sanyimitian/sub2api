@@ -951,6 +951,34 @@ describe("admin SettingsView payment visible method controls", () => {
     wrapper.unmount();
   });
 
+  it("loads and saves each custom menu's new tab mode and preserves its embedded-page preferences", async () => {
+    const menuItems = [
+      { id: "shop", label: "Shop", url: "https://example.com/shop", icon_svg: "", visibility: "user", sort_order: 0, hide_open_button: true },
+      { id: "help", label: "Help", url: "https://example.com/help", icon_svg: "", visibility: "admin", sort_order: 1, open_in_new_tab: true },
+    ];
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, custom_menu_items: menuItems });
+    const wrapper = mountView();
+    await flushPromises();
+
+    const toggles = wrapper.findAll<HTMLInputElement>('[data-testid="custom-menu-open-in-new-tab"]');
+    expect(toggles.map(toggle => toggle.element.checked)).toEqual([false, true]);
+    expect(wrapper.findAll('[data-testid="custom-menu-hide-open-button"]')).toHaveLength(1);
+    await toggles[0].setValue(true);
+    expect(wrapper.find('[data-testid="custom-menu-hide-open-button"]').exists()).toBe(false);
+    await toggles[1].setValue(false);
+    expect(wrapper.findAll('[data-testid="custom-menu-hide-open-button"]')).toHaveLength(1);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      custom_menu_items: [
+        { ...menuItems[0], open_in_new_tab: true },
+        { ...menuItems[1], open_in_new_tab: false },
+      ],
+    }));
+    wrapper.unmount();
+  });
+
   it("submits the compact home page toggle", async () => {
     const wrapper = mountView();
     await flushPromises();
