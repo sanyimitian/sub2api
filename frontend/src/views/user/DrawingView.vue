@@ -66,12 +66,12 @@
             <p class="size-hint">{{ t('drawing.dimensions') }} {{ outputDimensions }}</p>
             <p class="size-hint">{{ t('drawing.formatHint') }}</p>
           </div>
-          <div class="composer">
+          <div class="composer" @paste="pasteImages">
             <div class="composer-toolbar"><div class="mode-tabs" role="tablist" :aria-label="t('drawing.title')"><button type="button" role="tab" :aria-selected="mode === 'edit'" :class="{ selected: mode === 'edit' }" @click="mode = 'edit'">{{ t('drawing.edit') }}</button><button type="button" role="tab" :aria-selected="mode === 'generate'" :class="{ selected: mode === 'generate' }" @click="mode = 'generate'">{{ t('drawing.generate') }}</button></div></div>
             <div class="key-row"><label for="drawing-key">{{ t('drawing.key') }}</label><select id="drawing-key" v-model="keyId" :disabled="loadingKeys"><option :value="0" disabled>{{ t('drawing.key') }}</option><option v-for="key in keys" :key="key.id" :value="key.id">{{ key.name }} · {{ key.group?.name }}</option></select><span class="model-summary">{{ loadingModels ? t('drawing.loading') : effectiveModel?.id || t('drawing.noModels') }}</span></div>
             <p v-if="!loadingKeys && !keys.length" class="empty-key">{{ t('drawing.noKeys') }} <RouterLink to="/keys">→</RouterLink></p>
             <p v-else-if="keyId && !loadingModels && !models.length" class="empty-key" role="status">{{ t('drawing.noModels') }}</p>
-            <div v-if="mode === 'edit' && uploads.length" class="upload-strip"><div v-for="(upload, index) in uploads" :key="upload.url"><img :src="upload.url" :alt="upload.file.name" /><button type="button" :aria-label="t('drawing.remove')" @click="removeUpload(index)"><Icon name="x" size="xs" /></button></div></div>
+            <div v-if="mode === 'edit' && uploads.length" class="upload-strip"><ImageAttachment v-for="(upload, index) in uploads" :key="upload.url" :src="upload.url" :name="upload.file.name" :preview-label="t('drawing.preview')" :remove-label="t('drawing.remove')" :remove-disabled="restoring" @remove="removeUpload(index)" /></div>
             <form class="input-row" @submit.prevent="submit">
               <button v-if="mode === 'edit'" type="button" class="icon-button upload-button" :title="t('drawing.uploadHint')" :aria-label="t('drawing.upload')" @click="fileInput?.click()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg></button>
               <input ref="fileInput" type="file" multiple accept="image/png,image/jpeg,image/webp" class="hidden" @change="addUploads" />
@@ -94,6 +94,7 @@ import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
+import ImageAttachment from '@/components/common/ImageAttachment.vue'
 import DrawingImage from '@/components/drawing/DrawingImage.vue'
 import DrawingPreview from '@/components/drawing/DrawingPreview.vue'
 import DrawingTaskPanel from '@/components/drawing/DrawingTaskPanel.vue'
@@ -101,6 +102,7 @@ import { keysAPI } from '@/api/keys'
 import { drawingAPI, drawingDimensions, drawingError, formatDrawingBytes, supportsDrawingOptions, validDrawingCustomRatio, type DrawingAsset, type DrawingConversation, type DrawingMessage, type DrawingModel, type DrawingOptions, type DrawingRequest, type DrawingStorage, type DrawingTask } from '@/api/drawing'
 import type { ApiKey } from '@/types'
 import { readDrawingCache, writeDrawingCache } from '@/utils/drawingCache'
+import { clipboardImages } from '@/utils/clipboardImages'
 const { t } = useI18n()
 const conversations = ref<DrawingConversation[]>(readDrawingCache('conversations:0') || [])
 const selectedId = ref(readDrawingCache<string>('selectedConversation') || '')
@@ -351,8 +353,21 @@ function addUploads(event: Event) {
   if (restoring.value) return
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || []); input.value = ''
+  addImageFiles(files)
+}
+function pasteImages(event: ClipboardEvent) {
+  if (restoring.value) return
+  const files = clipboardImages(event.clipboardData)
+  if (!files.length) return
+  event.preventDefault()
+  addImageFiles(files)
+}
+function addImageFiles(files: File[]) {
+  if (!files.length || restoring.value) return
   if (uploads.value.length + files.length > 4 || files.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1048576)) { error.value = t('drawing.invalidUpload'); return }
   uploads.value.push(...files.map(file => ({ file, url: URL.createObjectURL(file) })))
+  if (error.value === t('drawing.invalidUpload')) error.value = ''
+  mode.value = 'edit'
 }
 function removeUpload(index: number) { if (restoring.value) return; URL.revokeObjectURL(uploads.value[index].url); uploads.value.splice(index, 1) }
 function promptKeydown(event: KeyboardEvent) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit() } }
@@ -508,7 +523,7 @@ button,textarea,select,input { font:inherit; } button:disabled { opacity:.45; cu
 .result-actions { display:flex; gap:18px; font-size:11px; color:var(--muted); align-items:center; margin-top:12px; } .text-button { display:inline-flex; align-items:center; gap:5px; color:#8193ce; font-size:12px; padding:6px 0; }.generation-progress { position:relative; overflow:hidden; display:flex; gap:10px; align-items:center; padding:28px; background:var(--soft); border:1px solid var(--line); border-radius:16px; max-width:420px; color:var(--muted); font-size:13px; }.pulse-dot { width:7px; height:7px; background:#8b9fe7; border-radius:50%; animation:pulse 1.4s infinite; }.progress-shimmer { position:absolute; bottom:0; left:0; width:40%; height:2px; background:linear-gradient(90deg,transparent,#9bacef,transparent); animation:shimmer 2.3s infinite; } .error-message { color:#d77773; font-size:13px; padding:12px; background:#f59e0b08; border-radius:10px; }
 .composer-wrap { padding:0 5% 18px; flex-shrink:0; }.composer { border-top:1px solid var(--line); padding-top:16px; }.composer-toolbar { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }.mode-tabs { display:flex; padding:5px; border-radius:15px; background:var(--soft); }.mode-tabs button { padding:8px 17px; font-size:14px; color:#707a8f; border-radius:11px; }.mode-tabs button.selected { background:var(--surface); color:var(--ink); box-shadow:0 1px 4px #00000008; }.settings-active { background:#eef1ff; color:#8194e6; }.key-row { display:flex; align-items:center; gap:8px; margin-bottom:11px; font-size:11px; color:var(--muted); }.key-row select { max-width:48%; background:var(--soft); color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:4px 7px; }.model-summary { margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:45%; }
 .input-row { display:flex; align-items:center; gap:14px; }.input-row textarea { resize:vertical; min-height:60px; max-height:140px; flex:1; min-width:0; border:1px solid var(--line); border-radius:17px; padding:17px 20px; font-size:14px; background:var(--surface); color:var(--ink); line-height:24px; }.input-row textarea::placeholder { color:#a5adbd; }.upload-button svg,.send-button svg { width:24px; height:24px; }.send-button { width:50px; height:50px; border-radius:16px; background:#8ea9ff; color:#fff; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 4px 10px #89a5ff30; }.send-button:hover:enabled { background:#7898fb; }.composer-caption { display:flex; justify-content:space-between; gap:8px; color:#a8afbf; font-size:10px; margin:10px 0 0; }
-.settings-panel { border:1px solid var(--line); background:var(--soft); border-radius:20px; padding:20px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:0 0 15px; max-height:38vh; overflow:auto; }.settings-panel label { display:block; font-size:13px; margin-bottom:7px; color:#707c92; }.size-hint { grid-column:1/-1; color:var(--muted); font-size:12px; }.custom-ratio>div { display:flex; align-items:center; gap:7px; }.custom-ratio input { width:70px; min-width:0; border:1px solid var(--line); border-radius:9px; padding:8px; background:var(--surface); }.upload-strip { display:flex; gap:10px; padding:0 0 12px; }.upload-strip>div { position:relative; width:65px; height:65px; }.upload-strip img { width:100%; height:100%; object-fit:cover; border-radius:10px; }.upload-strip button { position:absolute; right:-4px; top:-4px; padding:3px; background:var(--surface); border:1px solid var(--line); border-radius:50%; }.composer-notice,.storage-warning,.empty-key { font-size:12px; padding:10px 12px; border-radius:10px; margin-bottom:10px; background:#fff5ec; color:#a66b37; }.composer-notice { display:flex; justify-content:space-between; gap:10px; }.storage-warning a { text-decoration:underline; }.mobile-conversations { display:none; }
+.settings-panel { border:1px solid var(--line); background:var(--soft); border-radius:20px; padding:20px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:0 0 15px; max-height:38vh; overflow:auto; }.settings-panel label { display:block; font-size:13px; margin-bottom:7px; color:#707c92; }.size-hint { grid-column:1/-1; color:var(--muted); font-size:12px; }.custom-ratio>div { display:flex; align-items:center; gap:7px; }.custom-ratio input { width:70px; min-width:0; border:1px solid var(--line); border-radius:9px; padding:8px; background:var(--surface); }.upload-strip { display:flex; flex-wrap:wrap; gap:16px; padding:8px 6px 12px 0; }.composer-notice,.storage-warning,.empty-key { font-size:12px; padding:10px 12px; border-radius:10px; margin-bottom:10px; background:#fff5ec; color:#a66b37; }.composer-notice { display:flex; justify-content:space-between; gap:10px; }.storage-warning a { text-decoration:underline; }.mobile-conversations { display:none; }
 @keyframes pulse { 50% { opacity:.3; } } @keyframes shimmer { to { transform:translateX(260%); } }
 @media(max-width:900px){ .drawing-workspace { height:calc(100dvh - 110px); min-height:550px; }.conversation-panel { min-width:155px; }.chat-heading { padding:15px 20px; }.chat-history { padding:20px; }.composer-wrap { padding:0 20px 15px; }.mode-tabs button { padding:8px 12px; }.settings-panel { gap:10px; padding:14px; }.model-summary { display:none; } }
 @media(max-width:640px){ .drawing-workspace { position:relative; border-radius:16px; height:calc(100dvh - 106px); min-height:520px; }.conversation-panel { display:none; }.conversation-panel.mobile-open { display:flex; position:absolute; z-index:20; inset:59px auto 0 0; width:75%; box-shadow:12px 0 30px #0002; }.mobile-conversations { display:flex; }.chat-heading { padding:10px 12px; }.chat-history { padding:15px; }.composer-wrap { padding:0 12px 12px; }.settings-panel { grid-template-columns:repeat(2,minmax(0,1fr)); }.empty-state h2 { font-size:23px; }.input-row { gap:8px; }.input-row textarea { padding:12px; }.send-button { width:44px; height:44px; }.key-row select { max-width:75%; }.conversation-delete { opacity:1; }.welcome-chips { gap:5px; }.welcome-chips span { padding:5px 9px; } }

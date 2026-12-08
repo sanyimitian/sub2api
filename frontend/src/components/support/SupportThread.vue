@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { supportAPI, supportError, supportRequestID, type SupportDraft, type SupportMessage } from '@/api/support'
 import { prepareSupportImage, SupportImageError } from '@/utils/supportImage'
+import { clipboardImages } from '@/utils/clipboardImages'
+import ImageAttachment from '@/components/common/ImageAttachment.vue'
 import SupportImage from './SupportImage.vue'
 
 const props = defineProps<{ admin: boolean; user: number; active: boolean; initialDraft?: SupportDraft }>()
@@ -92,17 +94,21 @@ function clearFile() {
 }
 async function selectFile(selected?: File) {
   if (!selected || sending.value || preparing.value) return
-  preparing.value = true; error.value = ''; clearFile()
+  preparing.value = true; error.value = ''
+  if (input.value) input.value.value = ''
   try {
     const prepared = await prepareSupportImage(selected, controller.signal)
     if (controller.signal.aborted) return
-    file.value = prepared; filePreview.value = URL.createObjectURL(prepared)
+    const preview = URL.createObjectURL(prepared)
+    clearFile()
+    file.value = prepared; filePreview.value = preview
   } catch (e) {
     if (!controller.signal.aborted) error.value = t(`support.${e instanceof SupportImageError ? e.code : 'invalidImage'}`)
   } finally { preparing.value = false }
 }
 function paste(e: ClipboardEvent) {
-  const images = Array.from(e.clipboardData?.files || [])
+  if (sending.value || preparing.value) return
+  const images = clipboardImages(e.clipboardData)
   if (images.length) { e.preventDefault(); void selectFile(images[0]) }
 }
 async function send() {
@@ -144,10 +150,10 @@ onBeforeUnmount(() => {
       </article>
     </div>
     <div v-if="error || historyError" class="support-error" role="alert">{{ error || historyError }} <button v-if="!ready" type="button" class="underline" @click="refresh">{{ t('support.retry') }}</button></div>
-    <form class="support-compose" @submit.prevent="send">
+    <form class="support-compose" @submit.prevent="send" @paste="paste">
       <p v-if="preparing" class="support-preparing" role="status">{{ t('support.preparingImage') }}</p>
-      <div v-if="file" class="support-file"><img :src="filePreview" :alt="t('support.image')" /><span>{{ file.name }}</span><button type="button" :disabled="sending" :aria-label="t('support.removeImage')" @click="clearFile">×</button></div>
-      <textarea v-model="draft" :disabled="sending" :aria-label="t('support.message')" :placeholder="t('support.placeholder')" rows="2" maxlength="8000" @keydown="enter" @paste="paste"></textarea>
+      <div v-if="file" class="support-file"><ImageAttachment :src="filePreview" :name="file.name" :preview-label="t('support.preview')" :remove-label="t('support.removeImage')" :remove-disabled="sending || preparing" @remove="clearFile" /><span>{{ file.name }}</span></div>
+      <textarea v-model="draft" :disabled="sending" :aria-label="t('support.message')" :placeholder="t('support.placeholder')" rows="2" maxlength="8000" @keydown="enter"></textarea>
       <div class="support-tools">
         <input ref="input" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" :disabled="sending || preparing" @change="selectFile(($event.target as HTMLInputElement).files?.[0])" />
         <button type="button" :disabled="sending || preparing" class="support-attach" @click="input?.click()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m4 17 5-5 4 4 3-3 5 5"/></svg>{{ t('support.image') }}</button>
@@ -182,5 +188,5 @@ textarea:focus-visible { box-shadow:0 2px 0 var(--support-focus,#679bc2); }
 .support-send { color:var(--support-accent-ink,#285777); background:var(--support-accent,#b9dcf8); padding:8px 20px; border-radius:10px; font-size:13px; font-weight:600; }
 .support-send:not(:disabled):hover { background:var(--support-accent-hover,#a8d2f4); }
 button:disabled { opacity:.45; cursor:not-allowed; }
-.support-file { display:flex; align-items:center; gap:8px; padding:4px 0 8px; font-size:12px; }.support-file img { width:42px; height:42px; object-fit:cover; border-radius:6px; }.support-file span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }.support-file button { font-size:22px; padding:4px 8px; }
+.support-file { display:flex; align-items:center; gap:12px; padding:8px 0 12px; font-size:12px; }.support-file span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
 </style>
