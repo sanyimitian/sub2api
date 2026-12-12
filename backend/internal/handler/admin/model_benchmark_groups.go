@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,9 +17,37 @@ import (
 )
 
 type benchmarkGroupTargets interface {
+	ExistingGroupIDs(context.Context) ([]int64, error)
 	Groups(context.Context, int64) ([]service.BenchmarkGroupOption, error)
 	Models(context.Context, int64, int64) ([]string, error)
 	Target(context.Context, int64, int64, string, string) (*service.BenchmarkGroupTarget, error)
+}
+
+// The worker stores historical group snapshots. Pass the owning site's current
+// IDs so it can exclude deleted groups before applying page and export limits.
+func (h *ModelBenchmarkHandler) setResultGroups(req *http.Request) error {
+	if h.groups == nil {
+		return nil
+	}
+	ids, err := h.groups.ExistingGroupIDs(req.Context())
+	if err != nil {
+		return err
+	}
+	const header = "X-Sub2API-Benchmark-Group-IDs"
+	if len(ids) == 0 {
+		req.Header.Set(header, "[]")
+		return nil
+	}
+	// Each worker header line is limited to 64 KiB, including its name.
+	// Even 2048 full-width int64 IDs fit comfortably on one line.
+	for batch := range slices.Chunk(ids, 2048) {
+		data, err := json.Marshal(batch)
+		if err != nil {
+			return err
+		}
+		req.Header.Add(header, string(data))
+	}
+	return nil
 }
 
 func (h *ModelBenchmarkHandler) SetGroupService(groups *service.ModelBenchmarkGroupService) {

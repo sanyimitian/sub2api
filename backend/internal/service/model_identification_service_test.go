@@ -143,7 +143,7 @@ func TestModelIdentificationRejectsInvalidCredentialsAndProtocols(t *testing.T) 
 	_, err = svc.Save(context.Background(), 0, input)
 	require.Error(t, err)
 }
-func TestModelIdentificationRedactsFailuresWithoutMutatingStoredResults(t *testing.T) {
+func TestModelIdentificationHidesFailuresWithoutMutatingStoredResults(t *testing.T) {
 	id := int64(4)
 	plans := &degradationPlanRepoStub{plan: DegradationTestPlan{ID: 1, GroupID: &id}}
 	results := &identificationResultsStub{rows: []*DegradationTestResult{
@@ -153,13 +153,16 @@ func TestModelIdentificationRedactsFailuresWithoutMutatingStoredResults(t *testi
 	svc := NewModelIdentificationService(NewDegradationTestService(plans, results), nil, nil)
 	public, err := svc.Results(context.Background(), 1, false)
 	require.NoError(t, err)
-	require.Len(t, public, 2)
-	require.Empty(t, public[0].ResponseText)
-	require.NotContains(t, public[0].ErrorMessage, "private")
-	require.Equal(t, "<svg></svg>", public[1].ResponseText)
+	require.Len(t, public, 1)
+	require.Equal(t, "<svg></svg>", public[0].ResponseText)
 	admin, err := svc.Results(context.Background(), 1, true)
 	require.NoError(t, err)
+	require.Len(t, admin, 2)
 	require.Equal(t, "private partial", admin[0].ResponseText)
+	results.rows = results.rows[:1]
+	public, err = svc.Results(context.Background(), 1, false)
+	require.NoError(t, err)
+	require.Equal(t, []*DegradationTestResult{}, public)
 }
 
 type identificationGroupTesterStub struct {

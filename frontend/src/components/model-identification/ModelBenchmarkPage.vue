@@ -255,6 +255,7 @@
             <span :class="result.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">{{ t(`modelBenchmark.resultStatuses.${result.status}`) }}</span>
           </div>
           <p class="mt-1 text-xs text-gray-500">{{ result.message }} · {{ t('modelBenchmark.seconds', { count: result.elapsed_seconds }) }} <span v-if="result.test_count"> · {{ t('modelBenchmark.tests', { passed: result.tests_passed, total: result.test_count }) }}</span></p>
+          <BenchmarkRequestErrors v-if="result.request_error_count" :result="result" class="mt-2" />
           <details v-if="result.answer" class="mt-3 text-sm">
             <summary class="cursor-pointer text-primary-600 dark:text-primary-400">{{ t('modelBenchmark.answer') }}</summary>
             <p v-if="result.answer_truncated" class="mt-2 text-xs text-gray-500">{{ t('modelBenchmark.truncated') }}</p>
@@ -294,6 +295,7 @@ import BenchmarkDisplaySettings from '@/components/model-identification/Benchmar
 import BenchmarkBankSettings from '@/components/model-identification/BenchmarkBankSettings.vue'
 import BenchmarkResults from '@/components/model-identification/BenchmarkResults.vue'
 import BenchmarkErrorSummary from './BenchmarkErrorSummary.vue'
+import BenchmarkRequestErrors from './BenchmarkRequestErrors.vue'
 import BenchmarkUserRecords from '@/components/model-identification/BenchmarkUserRecords.vue'
 import BenchmarkDeleteDialog from '@/components/model-identification/BenchmarkDeleteDialog.vue'
 import BenchmarkSourceSettings from '@/components/model-identification/BenchmarkSourceSettings.vue'

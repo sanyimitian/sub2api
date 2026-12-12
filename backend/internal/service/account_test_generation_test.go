@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
@@ -45,7 +46,7 @@ func generationSSE(data any) string {
 	return "data: " + string(encoded) + "\n\n"
 }
 
-func generationService(account *Account, upstream *generationTestUpstream) *AccountTestService {
+func generationService(account *Account, upstream HTTPUpstream) *AccountTestService {
 	return &AccountTestService{
 		accountRepo:  &openAIAccountTestRepo{mockAccountRepoForGemini: mockAccountRepoForGemini{accountsByID: map[int64]*Account{account.ID: account}}},
 		httpUpstream: upstream,
@@ -171,14 +172,51 @@ func TestRunGenerationBackgroundGenerationTransportAndCancellation(t *testing.T)
 		require.Equal(t, "failed", result.Status)
 		require.Contains(t, result.ErrorMessage, "context canceled")
 	})
-	t.Run("HTTP error", func(t *testing.T) {
+	t.Run("HTTP error after retries", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			account := generationTestAccount(PlatformOpenAI)
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{
+				newJSONResponse(502, "first failure"), newJSONResponse(503, "second failure"),
+				newJSONResponse(400, "third failure"), newJSONResponse(503, "temporarily unavailable"),
+			}}
+			result, err := generationService(account, upstream).RunGenerationBackground(t.Context(), account.ID, "gpt-4.1", "Generate HTML")
+			require.NoError(t, err)
+			require.Equal(t, 4, upstream.callCount)
+			require.Equal(t, "failed", result.Status)
+			require.Contains(t, result.ErrorMessage, "503")
+			require.Contains(t, result.ErrorMessage, "temporarily unavailable")
+			require.NotContains(t, result.ErrorMessage, "first failure")
+		})
+	})
+}
+
+func TestRunGenerationBackgroundRetriesOnlyGenerationHTTPFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		account := generationTestAccount(PlatformOpenAI)
-		upstream := &generationTestUpstream{response: newJSONResponse(http.StatusServiceUnavailable, `{"error":"temporarily unavailable"}`)}
-		result, err := generationService(account, upstream).RunGenerationBackground(context.Background(), account.ID, "gpt-4.1", "Generate HTML")
+		account.Extra = map[string]any{openai_compat.ExtraKeyResponsesSupported: true}
+		upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{
+			newJSONResponse(503, "probe failed"),
+			newJSONResponse(502, "bad gateway"),
+			newJSONResponse(200, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"),
+			newJSONResponse(200, "data: {\"error\":{\"message\":\"HTTP 503\"}}\n\n"),
+		}}
+		svc := generationService(account, upstream)
+		probe, err := svc.RunTestBackground(t.Context(), account.ID, "gpt-4.1")
+		require.NoError(t, err)
+		require.Equal(t, "failed", probe.Status)
+		require.Equal(t, 1, upstream.callCount)
+		result, err := svc.RunGenerationBackground(t.Context(), account.ID, "gpt-4.1", "Generate HTML")
+		require.NoError(t, err)
+		require.Equal(t, "success", result.Status)
+		require.Empty(t, result.ErrorMessage)
+		require.Equal(t, "ok", result.ResponseText)
+		require.Equal(t, 3, upstream.callCount)
+		require.Equal(t, upstream.requestBodies[1], upstream.requestBodies[2])
+		result, err = svc.RunGenerationBackground(t.Context(), account.ID, "gpt-4.1", "Generate HTML")
 		require.NoError(t, err)
 		require.Equal(t, "failed", result.Status)
-		require.Contains(t, result.ErrorMessage, "503")
-		require.Contains(t, result.ErrorMessage, "temporarily unavailable")
+		require.Contains(t, result.ErrorMessage, "HTTP 503")
+		require.Equal(t, 4, upstream.callCount)
 	})
 }
 
@@ -220,6 +258,55 @@ func TestRunGenerationBackgroundGenerationAntigravityOAuth(t *testing.T) {
 	require.Equal(t, "claude-sonnet-4-6", gjson.GetBytes(upstream.body, "model").String())
 	require.Equal(t, account.ID, upstream.accountID)
 	require.Equal(t, "Bearer test-oauth-token", upstream.request.Header.Get("Authorization"))
+}
+
+func TestRunGenerationBackgroundAntigravityUsesOneRetryBudget(t *testing.T) {
+	const limited = `{"error":{"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"model":"claude-sonnet-4-6"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"0.1s"}]}}`
+	const success = "data: " + `{"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}}` + "\n\n"
+	for _, tc := range []struct {
+		name     string
+		statuses []int
+		wantErr  string
+	}{
+		{"mixed HTTP errors", []int{503, 502, 400, 502}, "502: busy"},
+		{"no nested retry after last attempt", []int{503, 400, 502, 429}, "429:"},
+		{"retry a gateway error after a short rate limit", []int{429, 502, 200}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				account := generationTestAccount(PlatformAntigravity)
+				account.Type = AccountTypeOAuth
+				account.Credentials["access_token"] = "test-oauth-token"
+				account.Credentials["project_id"] = "test-project"
+				account.Credentials["model_mapping"] = map[string]any{"my-model": "claude-sonnet-4-6"}
+				upstream := &queuedHTTPUpstreamStub{}
+				for _, status := range tc.statuses {
+					body := "busy"
+					if status == 429 {
+						body = limited
+					} else if status == 200 {
+						body = success
+					}
+					upstream.responses = append(upstream.responses, newJSONResponse(status, body))
+				}
+				upstream.responses = append(upstream.responses, newJSONResponse(200, success))
+				svc := generationService(account, upstream)
+				svc.antigravityGatewayService = &AntigravityGatewayService{
+					tokenProvider: &AntigravityTokenProvider{}, httpUpstream: upstream, accountRepo: svc.accountRepo,
+				}
+				result, err := svc.RunGenerationBackground(t.Context(), account.ID, "my-model", "Generate HTML")
+				require.NoError(t, err)
+				require.Equal(t, len(tc.statuses), upstream.callCount)
+				if tc.wantErr == "" {
+					require.Equal(t, "success", result.Status, result.ErrorMessage)
+					require.Equal(t, "ok", result.ResponseText)
+				} else {
+					require.Equal(t, "failed", result.Status)
+					require.Contains(t, result.ErrorMessage, tc.wantErr)
+				}
+			})
+		})
+	}
 }
 
 func TestRunGenerationBackgroundGenerationAdaptiveUsesOneRequest(t *testing.T) {

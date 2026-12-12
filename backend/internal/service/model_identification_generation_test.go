@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -87,6 +88,93 @@ func TestModelIdentificationGenerationUsesConfiguredEndpointAndKey(t *testing.T)
 type identificationTransport func(*http.Request) (*http.Response, error)
 
 func (f identificationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestModelIdentificationGenerationRetriesSaveOnlyFinalResult(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		statuses  []int
+		wantError string
+	}{
+		{"recovers on last retry", []int{502, 503, 502, 200}, ""},
+		{"bad request recovers", []int{400, 200}, ""},
+		{"bad request exhausted", []int{400, 400, 400, 400}, "检测接口返回 HTTP 400"},
+		{"mixed errors share retries", []int{400, 502, 503, 400}, "检测接口返回 HTTP 400"},
+		{"stops on success", []int{503, 200}, ""},
+		{"exhausted", []int{503, 502, 502, 503}, "检测接口返回 HTTP 503"},
+		{"different failure", []int{502, 401}, "检测接口返回 HTTP 401"},
+		{"rate limited", []int{429}, "检测接口返回 HTTP 429"},
+		{"gateway timeout", []int{504}, "检测接口返回 HTTP 504"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runner, plans, results := newDegradationRunnerTest(t, nil)
+				id := int64(4)
+				plans.plan.GroupID = &id
+				plans.plan.IdentificationTarget = &ModelIdentificationTarget{
+					Endpoint: "https://private.example.com", EncryptedAPIKey: "encrypted:test-key", Protocol: APIProtocolChatCompletions,
+				}
+				svc := NewGroupGenerationService(identificationEncryptor{})
+				runner.groupTestSvc = svc
+				calls := 0
+				var payload []byte
+				svc.client.Transport = identificationTransport(func(req *http.Request) (*http.Response, error) {
+					require.Less(t, calls, len(tc.statuses))
+					require.Zero(t, results.creates)
+					require.Equal(t, "Bearer test-key", req.Header.Get("Authorization"))
+					body, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					_ = req.Body.Close()
+					if calls == 0 {
+						payload = body
+						require.Contains(t, string(body), DefaultDegradationTestPrompt)
+					}
+					require.Equal(t, payload, body)
+					status := tc.statuses[calls]
+					calls++
+					output := "test-key private.example.com"
+					if status == http.StatusOK {
+						output = identificationChatStream("<svg/>")
+					}
+					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(output))}, nil
+				})
+				result, err := runner.runOnePlan(context.Background(), plans.plan.ID, true)
+				require.NoError(t, err)
+				require.Equal(t, len(tc.statuses), calls)
+				require.Equal(t, 1, results.creates)
+				require.Equal(t, tc.wantError, results.saved.ErrorMessage)
+				if tc.wantError == "" {
+					require.Equal(t, "success", results.saved.Status)
+					require.Equal(t, "<svg/>", results.saved.ResponseText)
+				} else {
+					require.Equal(t, "failed", results.saved.Status)
+					require.Empty(t, results.saved.ResponseText)
+				}
+				require.Equal(t, result.FinishedAt.Add(90*time.Minute), *plans.nextRun)
+			})
+		})
+	}
+}
+
+func TestModelIdentificationGenerationRetryRespectsDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		target := &ModelIdentificationTarget{Endpoint: "https://example.com", EncryptedAPIKey: "encrypted:test-key", Protocol: APIProtocolResponses}
+		svc := NewGroupGenerationService(identificationEncryptor{})
+		calls := 0
+		svc.client.Transport = identificationTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			_ = req.Body.Close()
+			return &http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody}, nil
+		})
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		_, err := svc.RunGroupGeneration(ctx, target, "model", "prompt", "")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, 1, calls)
+		require.Equal(t, 10*time.Millisecond, time.Since(start))
+	})
+}
+
 func TestModelIdentificationGenerationFailuresAndSecrets(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

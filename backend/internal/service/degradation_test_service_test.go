@@ -125,12 +125,14 @@ func (r *degradationPlanRepoStub) CompleteRun(ctx context.Context, _ *Degradatio
 type degradationResultRepoStub struct {
 	DegradationTestResultRepository
 	saved     *DegradationTestResult
+	creates   int
 	err       error
 	keepCount int
 	listLimit int
 }
 
 func (r *degradationResultRepoStub) Create(ctx context.Context, result *DegradationTestResult) (*DegradationTestResult, error) {
+	r.creates++
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

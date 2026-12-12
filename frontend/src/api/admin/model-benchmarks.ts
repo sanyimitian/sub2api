@@ -52,7 +52,11 @@ export interface BankUpdate {
   checked_at: string | null
   candidate: { version: string; counts: Counts; coding_counts: CodingCounts; added: number; changed: number; removed: number; skipped?: number } | null
 }
-export interface QuestionResult {
+export interface BenchmarkRequestErrors {
+  request_error_count?: number
+  request_error_details?: BenchmarkAPIErrorDetail[]
+}
+export interface QuestionResult extends BenchmarkRequestErrors {
   client_version?: string
   http_status?: number
   api_error_code?: BenchmarkAPIErrorDetail['code']
@@ -77,7 +81,7 @@ export interface BenchmarkAPIErrorDetail {
   http_status?: number
   count: number
 }
-export interface BenchmarkRun {
+export interface BenchmarkRun extends BenchmarkRequestErrors {
   evaluation_mode?: EvaluationMode
   group_id?: number | null
   group_name?: string

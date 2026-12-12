@@ -34,6 +34,50 @@ beforeEach(() => {
 })
 
 describe('user model benchmarks', () => {
+  it('旧版来源首屏只有失败记录时仍可加载下一页', async () => {
+    vi.mocked(userBenchmarks.showcase).mockImplementation(async (_signal, cursor) => ({
+      items: [{ id: 'local', name: 'Local', source_type: 'local', last_success_at: null, stale: false, pending: false,
+        items: [{ id: 'plan', name: 'Daily', model: run.model, effort: run.effort,
+          results: [cursor ? run : { ...run, id: 'failed', status: 'failed', pass_rate: null }] }] }],
+      next_cursor: cursor ? null : 'older'
+    }))
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.find('[data-shared-result="failed"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="site-load-more"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-shared-result="own-run"]').exists()).toBe(true)
+  })
+
+  it('只隐藏本站异常和重试提示，保留零分、外站和用户自己的错误记录', async () => {
+    const failed = { ...run, id: 'local-error', status: 'failed' as const, pass_rate: null, request_error_count: 4 }
+    const recovered = { ...run, id: 'recovered', passed: 0, pass_rate: 0, request_error_count: 2 }
+    const plan = { id: 'plan', name: 'Plan', model: run.model, effort: run.effort }
+    const source = { name: 'Display', last_success_at: null, stale: false, pending: false }
+    vi.mocked(userBenchmarks.showcase).mockResolvedValue({ items: [
+      { ...source, source_type: 'local', id: 'here', items: [{ ...plan, results: [failed, recovered,
+        { ...failed, id: 'stopped', status: 'interrupted' }] }] },
+      { ...source, source_type: 'remote', id: 'away', items: [{ ...plan, results: [{ ...failed, id: 'remote-error' }] }] }
+    ] })
+    vi.mocked(userBenchmarks.results).mockResolvedValue({ items: [{ ...plan, results: [
+      { ...failed, id: 'group-retest', test_source: 'admin', group_id: 1 },
+      { ...failed, id: 'user-error', test_source: 'user' }
+    ] }] })
+    vi.mocked(userBenchmarks.list).mockResolvedValue({ items: [{ ...failed, id: 'personal-error' }], total: 1, page_size: 20 })
+    const wrapper = render()
+    await flushPromises()
+    for (const id of ['local-error', 'stopped', 'group-retest']) {
+      expect(wrapper.find(`[data-shared-result="${id}"]`).exists()).toBe(false)
+    }
+    const card = wrapper.get('[data-shared-result="recovered"]')
+    expect(card.get('[data-testid="shared-pass-rate"]').text()).toContain('0%')
+    expect(card.find('[data-testid="benchmark-request-errors"]').exists()).toBe(false)
+    for (const id of ['remote-error', 'user-error']) {
+      expect(wrapper.get(`[data-shared-result="${id}"]`).find('[data-testid="benchmark-request-errors"]').exists()).toBe(true)
+    }
+    expect(wrapper.find('[data-run-id="personal-error"]').exists()).toBe(true)
+  })
+
   it.each(['create', 'rerun'] as const)('显示%s被充值资格校验拒绝时的原始提示', async action => {
     const message = '当前帐号权重太低,无法进行掺水测试,请联系管理员'
     vi.mocked(userBenchmarks[action]).mockRejectedValueOnce({ response: { status: 403, data: { message } } })

@@ -78,9 +78,13 @@ func (*identificationAuthTargets) GetTarget(_ context.Context, id int64) (*servi
 	display := int64(88)
 	return &service.ModelIdentificationTarget{ID: 10, DisplayGroupID: &display, Name: "共享分组", Endpoint: "https://private.example.com", EncryptedAPIKey: "cipher-secret", Protocol: "responses"}, nil
 }
-func (*identificationAuthTargets) ListGroups(context.Context) ([]*service.ModelIdentificationGroup, error) {
+func (*identificationAuthTargets) ListGroups(_ context.Context, admin bool) ([]*service.ModelIdentificationGroup, error) {
 	display, target := int64(88), int64(10)
-	return []*service.ModelIdentificationGroup{{GroupID: target, DisplayGroupID: &display, Name: "共享分组", Platform: "responses", Plan: &service.DegradationTestPlan{ID: 1, GroupID: &target}}}, nil
+	count := 1
+	if admin {
+		count = 2
+	}
+	return []*service.ModelIdentificationGroup{{GroupID: target, DisplayGroupID: &display, Name: "共享分组", Platform: "responses", Plan: &service.DegradationTestPlan{ID: 1, GroupID: &target}, ResultCount: count}}, nil
 }
 
 type identificationAuthEncryptor struct{}
@@ -136,6 +140,7 @@ func TestModelIdentificationRealAuthenticationBoundaries(t *testing.T) {
 		return w
 	}
 	routes := []struct{ method, path string }{
+		{"GET", "/api/v1/admin/model-identification/groups"},
 		{"GET", "/api/v1/admin/model-identification/plans/1"},
 		{"GET", "/api/v1/admin/model-identification/plans/1/results"},
 		{"PUT", "/api/v1/admin/model-identification/source"},
@@ -173,12 +178,16 @@ func TestModelIdentificationRealAuthenticationBoundaries(t *testing.T) {
 		require.Equal(t, 404, request("GET", "/api/v1/model-identification/plans/"+id+"/results?admin=true", userToken).Code)
 	}
 	require.Equal(t, 404, request("GET", "/api/v1/admin/model-identification/plans/2", adminToken).Code)
+	require.Contains(t, request("GET", "/api/v1/model-identification/groups?admin=true", adminToken).Body.String(), `"result_count":1`)
+	require.Contains(t, request("GET", "/api/v1/admin/model-identification/groups", adminToken).Body.String(), `"result_count":2`)
 	w := request("GET", "/api/v1/admin/model-identification/plans/1", adminToken)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "admin-secret")
 	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	w = request("GET", "/api/v1/model-identification/plans/1/results", adminToken)
 	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), "public-artwork")
+	require.NotContains(t, w.Body.String(), "failed")
 	require.NotContains(t, w.Body.String(), "private-error")
 	w = request("GET", "/api/v1/admin/model-identification/plans/1/results", adminToken)
 	require.Equal(t, 200, w.Code)

@@ -50,7 +50,11 @@ export const modelIdentificationAPI = {
     const { data } = await apiClient.get('/admin/model-identification/plans/' + id, { signal })
     return data
   },
-  async groups(signal?: AbortSignal): Promise<IdentificationGroup[]> {
+  async groups(signal?: AbortSignal, admin = false): Promise<IdentificationGroup[]> {
+    if (admin) {
+      const { data } = await apiClient.get('/admin/model-identification/groups', { signal })
+      return data ?? []
+    }
     const { data } = await publicClient.get('/model-identification/groups', { signal })
     if (data.code !== 0 || !Array.isArray(data.data)) throw new Error('无法读取鉴定结果')
     return data.data

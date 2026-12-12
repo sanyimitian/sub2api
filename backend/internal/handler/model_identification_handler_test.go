@@ -97,7 +97,7 @@ func TestModelIdentificationDuplicateGroupReturnsConflictWithoutDatabaseDetails(
 func (s *identificationHandlerStub) AdminConfig(context.Context, int64) (*service.ModelIdentificationAdminConfig, error) {
 	return &service.ModelIdentificationAdminConfig{Name: "Group", Endpoint: "https://private.example.com", APIKey: "admin-secret", Protocol: "responses"}, s.err
 }
-func (s *identificationHandlerStub) ListGroups(context.Context) ([]*service.ModelIdentificationGroup, error) {
+func (s *identificationHandlerStub) ListGroups(context.Context, bool) ([]*service.ModelIdentificationGroup, error) {
 	return []*service.ModelIdentificationGroup{{GroupID: 4, Name: "Group", Platform: "responses", Plan: &service.DegradationTestPlan{ID: 1}}}, s.err
 }
 func TestModelIdentificationAdminConfigHasNoStoreAndPublicListHasNoSecrets(t *testing.T) {

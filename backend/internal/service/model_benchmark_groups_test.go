@@ -19,6 +19,9 @@ type benchmarkGroupFixture struct {
 func (f *benchmarkGroupFixture) GetAvailableGroups(context.Context, int64) ([]Group, error) {
 	return []Group{f.group}, nil
 }
+func (f *benchmarkGroupFixture) GetAllGroupsIncludingInactive(context.Context) ([]Group, error) {
+	return []Group{f.group}, nil
+}
 func (f *benchmarkGroupFixture) GetGroup(context.Context, int64) (*Group, error) {
 	return &f.group, nil
 }
@@ -63,6 +66,17 @@ func TestModelBenchmarkGroupTargetUsesOwnedGroupKeyAndAllowlist(t *testing.T) {
 	f.group.Status = "inactive"
 	_, err = s.Target(ctx, 7, 4, "allowed", "medium")
 	require.Error(t, err)
+}
+
+func TestModelBenchmarkGroupResultsKeepDisabledGroups(t *testing.T) {
+	f := &benchmarkGroupFixture{group: Group{ID: 8, Status: "inactive"}}
+	s := &ModelBenchmarkGroupService{admin: f, keys: f}
+	ids, err := s.ExistingGroupIDs(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []int64{8}, ids)
+	options, err := s.Groups(context.Background(), 7)
+	require.NoError(t, err)
+	require.Empty(t, options)
 }
 
 func TestModelBenchmarkGroupURLRequiresTrustedConfiguration(t *testing.T) {

@@ -55,7 +55,7 @@ func (s *GroupGenerationService) RunGroupGeneration(ctx context.Context, target 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.client.Do(req)
+	resp, err := doGenerationTestRequest(req, s.client.Do)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

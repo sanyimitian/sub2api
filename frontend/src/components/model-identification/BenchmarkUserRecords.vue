@@ -50,7 +50,12 @@
         <p v-if="detailLoading" role="status">{{ t('modelBenchmark.loading') }}</p><p v-if="detailError" role="alert" class="text-red-600">{{ detailError }}</p>
         <p v-if="selected.error" class="text-sm text-red-600">{{ selected.error }}</p>
         <BenchmarkErrorSummary :result="selected" />
-        <div v-for="result in selected.results" :key="result.id" class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-700"><p class="text-sm font-medium">{{ result.index }}. {{ result.title }} <span :class="result.passed ? 'text-emerald-600' : 'text-red-600'">{{ t(`modelBenchmark.resultStatuses.${result.status}`) }}</span></p><p class="text-xs text-gray-500">{{ result.message }}</p><details v-if="result.answer"><summary class="cursor-pointer text-sm text-primary-600">{{ t('modelBenchmark.answer') }}</summary><p v-if="result.answer_truncated" class="text-xs text-gray-500">{{ t('modelBenchmark.truncated') }}</p><pre class="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{{ result.answer }}</pre></details></div>
+        <div v-for="result in selected.results" :key="result.id" class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-700">
+          <p class="text-sm font-medium">{{ result.index }}. {{ result.title }} <span :class="result.passed ? 'text-emerald-600' : 'text-red-600'">{{ t(`modelBenchmark.resultStatuses.${result.status}`) }}</span></p>
+          <p class="text-xs text-gray-500">{{ result.message }}</p>
+          <BenchmarkRequestErrors v-if="result.request_error_count" :result="result" />
+          <details v-if="result.answer"><summary class="cursor-pointer text-sm text-primary-600">{{ t('modelBenchmark.answer') }}</summary><p v-if="result.answer_truncated" class="text-xs text-gray-500">{{ t('modelBenchmark.truncated') }}</p><pre class="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{{ result.answer }}</pre></details>
+        </div>
       </div>
     </BaseDialog>
     <BenchmarkDeleteDialog v-if="canDelete" :run="deletingRun" @close="deletingRun = null" @deleted="resultDeleted" />
@@ -68,6 +73,7 @@ import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import BenchmarkDeleteDialog from './BenchmarkDeleteDialog.vue'
 import BenchmarkErrorSummary from './BenchmarkErrorSummary.vue'
+import BenchmarkRequestErrors from './BenchmarkRequestErrors.vue'
 defineProps<{ canDelete?: boolean }>()
 const emit = defineEmits<{ deleted: [id: string] }>()
 const { t } = useI18n()

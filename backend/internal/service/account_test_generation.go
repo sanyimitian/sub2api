@@ -367,7 +367,7 @@ func (s *AccountTestService) testAntigravityGeneration(c *gin.Context, account *
 	}
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: modelID})
 	result, err := gateway.antigravityRetryLoop(antigravityRetryLoopParams{
-		ctx: ctx, prefix: "[antigravity-generation-test]", account: account,
+		ctx: ctx, prefix: "[antigravity-generation-test]", account: account, generationTest: true,
 		proxyURL: proxyURL, accessToken: accessToken, action: "streamGenerateContent",
 		body: body, httpUpstream: gateway.httpUpstream, settingService: gateway.settingService,
 		accountRepo: gateway.accountRepo, requestedModel: modelID, handleError: testConnectionHandleError,

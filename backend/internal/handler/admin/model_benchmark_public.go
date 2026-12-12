@@ -105,6 +105,10 @@ func (h *ModelBenchmarkHandler) PublicResults(c *gin.Context) {
 	}
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Accept", "application/json")
+	if h.setResultGroups(req) != nil {
+		response.Error(c, http.StatusServiceUnavailable, "Public results are unavailable")
+		return
+	}
 	res, err := h.client.Do(req)
 	if err != nil {
 		response.Error(c, http.StatusServiceUnavailable, "Public results are unavailable")
@@ -150,7 +154,7 @@ type benchmarkAPIErrorDetail struct {
 }
 
 func validBenchmarkAPIErrors(details []benchmarkAPIErrorDetail, total int) bool {
-	if len(details) > 100 {
+	if len(details) > total {
 		return false
 	}
 	seen := make(map[string]bool)
@@ -170,7 +174,7 @@ func validBenchmarkAPIErrors(details []benchmarkAPIErrorDetail, total int) bool 
 		default:
 			return false
 		}
-		if detail.Count < 1 || detail.Count > 100 || seen[key] {
+		if detail.Count < 1 || detail.Count > total || seen[key] {
 			return false
 		}
 		seen[key] = true
@@ -205,6 +209,8 @@ type benchmarkPublicResult struct {
 	Usage               benchmarkPublicUsage             `json:"usage"`
 	APIErrors           int                              `json:"api_errors"`
 	APIErrorDetails     []benchmarkAPIErrorDetail        `json:"api_error_details,omitempty"`
+	RequestErrorCount   *int                             `json:"request_error_count,omitempty"`
+	RequestErrorDetails []benchmarkAPIErrorDetail        `json:"request_error_details,omitempty"`
 	GradingErrors       int                              `json:"grading_errors"`
 	IncompleteResponses int                              `json:"incomplete_responses"`
 }
@@ -297,7 +303,14 @@ func decodeBenchmarkPublicFeed(data []byte) (*benchmarkPublicFeed, error) {
 		if r.Usage.Input < 0 || r.Usage.Input > 1e12 || r.Usage.Output < 0 || r.Usage.Output > 1e12 || r.Usage.Total < 0 || r.Usage.Total > 1e12 || r.APIErrors < 0 || r.APIErrors > r.Total || r.GradingErrors < 0 || r.GradingErrors > r.Total || r.IncompleteResponses < 0 || r.IncompleteResponses > r.Total {
 			return nil, invalid
 		}
-		if !validBenchmarkAPIErrors(r.APIErrorDetails, r.APIErrors) {
+		requestErrors := 0
+		if r.RequestErrorCount != nil {
+			requestErrors = *r.RequestErrorCount
+			if requestErrors < 0 || requestErrors > 4*r.Completed {
+				return nil, invalid
+			}
+		}
+		if !validBenchmarkAPIErrors(r.APIErrorDetails, r.APIErrors) || !validBenchmarkAPIErrors(r.RequestErrorDetails, requestErrors) {
 			return nil, invalid
 		}
 	}

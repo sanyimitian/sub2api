@@ -13,6 +13,40 @@ function render(result: Partial<BenchmarkRun>, locale = 'zh') {
 enableAutoUnmount(afterEach)
 
 describe('benchmark error explanations', () => {
+  it('counts recovered failures without marking the score unavailable', () => {
+    const wrapper = render({ status: 'completed', api_errors: 0, request_error_count: 3, request_error_details: [
+      { code: 'http_error', http_status: 502, count: 2 }, { code: 'http_error', http_status: 400, count: 1 }
+    ] })
+    expect(wrapper.text()).toContain('请求报错 3 次')
+    expect(wrapper.text()).toContain('HTTP 502 ×2')
+    expect(wrapper.text()).toContain('HTTP 400 ×1')
+    expect(wrapper.find('[data-testid="benchmark-error-summary"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('本次不生成最终通过率')
+  })
+  it('distinguishes all failed requests from affected questions, including counts over 100', () => {
+    const wrapper = render({ api_errors: 30, api_error_details: [{ code: 'http_error', http_status: 503, count: 30 }],
+      request_error_count: 120, request_error_details: [{ code: 'http_error', http_status: 503, count: 120 }] })
+    expect(wrapper.text()).toContain('请求报错 120 次')
+    expect(wrapper.text()).toContain('HTTP 503 ×120')
+    expect(wrapper.text()).toContain('影响 30 道题')
+    expect(wrapper.text()).toContain('本次不生成最终通过率')
+  })
+  it('shows zero for tracked runs and omits unavailable counts from older sources', () => {
+    expect(render({ status: 'completed', request_error_count: 0 }).text()).toContain('请求报错 0 次')
+    expect(render({ status: 'completed' }).find('[data-testid="benchmark-request-errors"]').exists()).toBe(false)
+    const wrapper = render({ status: 'completed', request_error_count: 2, request_error_details: [
+      { code: 'unknown', count: 1 }, { code: 'http_error', http_status: 200, count: 1 }
+    ] })
+    expect(wrapper.text()).toContain('未分类 ×2')
+    expect(wrapper.text()).not.toContain('HTTP 200')
+    expect(render({ request_error_count: 1 }, 'en').text()).toContain('Request errors: 1')
+  })
+  it('keeps status codes beyond the first 100 request error groups', () => {
+    const wrapper = render({ request_error_count: 101, request_error_details: Array.from({ length: 101 },
+      (_, i) => ({ code: 'http_error' as const, http_status: 300 + i, count: 1 })) })
+    expect(wrapper.text()).toContain('HTTP 400 ×1')
+    expect(wrapper.text()).not.toContain('未分类')
+  })
   it.each([[524, '超时'], [504, '超时'], [429, '限流'], [401, '认证或权限异常'], [403, '认证或权限异常'], [502, '错误']])('explains HTTP %s and the affected question count', (status, reason) => {
     const wrapper = render({ api_errors: 2, api_error_details: [{ code: 'http_error', http_status: status, count: 2 }] })
     expect(wrapper.text()).toContain(`被测 API 返回 HTTP ${status}`)

@@ -19,7 +19,18 @@ from gemini import GeminiClient, request_body as gemini_request_body
 from transport import RequestFailure, ResponsesClient
 
 INSTRUCTIONS = "You are a helpful assistant. Solve the task independently and follow the requested answer format."
-RETRYABLE = (429, 500, 502, 503, 504)
+HTTP_RETRY_DELAYS = (0.3, 0.6, 1.2)
+DEFAULT_RETRY_DELAYS = (2, 4)
+
+
+def retry_delays(error: RequestFailure):
+    # Local validation and CLI errors also use 400. Only upstream HTTP 400s
+    # can be retried, and all error types share the same attempt index.
+    if error.code == "http_error" and error.status in (400, 502, 503):
+        return HTTP_RETRY_DELAYS
+    if error.status in (0, 429, 500, 504):
+        return DEFAULT_RETRY_DELAYS
+    return ()
 
 
 class Grader:
@@ -231,14 +242,15 @@ class Engine:
         started = time.monotonic()
         question = self.store.bank_for_version(run.get("bank_version", self.store.bank.manifest["version"])).get(question_id)
         result = {"index": index, "id": question_id, "category": question["category"], "title": question["title"],
-                  "difficulty": question.get("difficulty", ""), "passed": False, "score": 0, "attempts": 0}
+                  "difficulty": question.get("difficulty", ""), "passed": False, "score": 0, "attempts": 0,
+                  "retry_errors": []}
         payload = {"model": run["model"], "instructions": INSTRUCTIONS,
                    "input": [{"role": "user", "content": question["prompt"]}],
                    "reasoning": {"effort": run["effort"]}, "store": False}
         mode = run.get("evaluation_mode", "responses")
         client = {"responses": self.client, "claude_code": self.claude_client, "gemini": self.gemini_client}[mode]
         data = None
-        for attempt in range(3):
+        while True:
             if not self.wait_for_resources(run['id']):
                 result.update(status='api_error', message='测试已停止')
                 break
@@ -248,13 +260,15 @@ class Engine:
                 data = client.generate(run["base_url"], run["api_key"], payload, **target_options)
                 break
             except RequestFailure as exc:
-                if attempt < 2 and (exc.status in RETRYABLE or exc.status == 0) and not self.store.cancelled(run["id"]):
-                    time.sleep(2 ** (attempt + 1))
-                    continue
-                result.update(status="api_error", message=str(exc), api_error_code=exc.code,
-                              fatal=exc.status in (400, 401, 403, 404, 405))
+                failure = {"status": "api_error", "api_error_code": exc.code}
                 if exc.code == "http_error" and type(exc.status) is int and 300 <= exc.status <= 599:
-                    result["http_status"] = exc.status
+                    failure["http_status"] = exc.status
+                delays = retry_delays(exc)
+                if result["attempts"] <= len(delays) and not self.store.cancelled(run["id"]):
+                    result["retry_errors"].append(failure)
+                    time.sleep(delays[result["attempts"] - 1])
+                    continue
+                result.update(failure, message=str(exc), fatal=exc.status in (400, 401, 403, 404, 405))
                 break
         if data is not None:
             # A response may arrive after resource pressure changed. Keep it in

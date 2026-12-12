@@ -13,6 +13,23 @@ from urllib.parse import parse_qs, urlsplit
 from store import Problem
 
 
+def result_group_ids(headers):
+    # Older application servers omit the header. [] means no groups remain.
+    batches = headers.get_all("X-Sub2API-Benchmark-Group-IDs")
+    if not batches:
+        return None
+    ids = []
+    for raw in batches:
+        try:
+            batch = json.loads(raw)
+        except ValueError as exc:
+            raise Problem("分组列表格式不正确") from exc
+        if not isinstance(batch, list) or any(type(value) is not int or not 1 <= value <= 2**63 - 1 for value in batch):
+            raise Problem("分组列表格式不正确")
+        ids.extend(batch)
+    return ids
+
+
 def make_handler(store, engine, token, environment=None):
     def with_resources(state, current_store, owner_user_id):
         guard = getattr(current_store, 'resources', None) or getattr(environment, 'resources', None)
@@ -157,12 +174,18 @@ def make_handler(store, engine, token, environment=None):
                     result = store.create(data, owner_user_id, owner_site_id, identity=data.get('_benchmark_identity') if owner_user_id is not None else None)
                     engine.wake.set()
                     self.send_json(202, result)
-                elif self.command == "GET" and path == "/showcase":
-                    self.send_json(200, engine.displays.showcase(parse_qs(parsed.query).get("cursor", [""])[0]))
-                elif self.command == "GET" and path == "/results":
-                    self.send_json(200, store.user_results(owner_user_id, parse_qs(parsed.query).get("cursor", [""])[0], owner_site_id))
+                elif self.command == "GET" and path in ("/showcase", "/results"):
+                    query = parse_qs(parsed.query)
+                    cursor = query.get("cursor", [""])[0]
+                    hide_local_errors = query.get("hide_local_errors") == ["1"]
+                    group_ids = result_group_ids(self.headers)
+                    if path == "/showcase":
+                        page = engine.displays.showcase(cursor, group_ids, hide_local_errors=hide_local_errors)
+                    else:
+                        page = store.user_results(owner_user_id, cursor, owner_site_id, group_ids, hide_local_errors=hide_local_errors)
+                    self.send_json(200, page)
                 elif self.command == "GET" and path == "/public-results":
-                    self.send_json(200, store.public_results())
+                    self.send_json(200, store.public_results(result_group_ids(self.headers)))
                 elif path == "/execution" and self.command in ("GET", "PUT"):
                     self.send_json(200, store.execution_settings(data if self.command == "PUT" else None))
                     engine.wake.set()

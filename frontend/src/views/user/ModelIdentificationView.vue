@@ -179,7 +179,7 @@
               ><span data-testid="group-reasoning-effort">{{ t('modelIdentification.effort') }}: {{
                 formatIdentificationEffort(group.plan.reasoning_effort, t)
               }}</span
-              ><span>{{ t('modelIdentification.count', { count: group.result_count }) }}</span
+              ><span>{{ t('modelIdentification.count', { count: results[group.plan.id]?.length ?? group.result_count }) }}</span
               ><span>{{
                 group.plan.enabled
                   ? t('modelIdentification.every', {
@@ -394,7 +394,9 @@ async function loadResults(targets: IdentificationGroup[], force = false) {
         try {
           const value = await modelIdentificationAPI.results(id, controller.signal, canManage.value)
           if (disposed || resultGeneration !== generation) return
-          results.value[id] = value
+          results.value[id] = canManage.value || source.value.read_only
+            ? value
+            : value.filter(result => result.status === 'success')
           revisions.set(id, group.latest_result_id + ':' + group.result_count)
           delete resultErrors.value[id]
         } catch (err) {
@@ -429,7 +431,7 @@ async function refresh(force = false) {
     }
     source.value = config
     sourceLoaded.value = true
-    const value = await modelIdentificationAPI.groups(controller.signal)
+    const value = await modelIdentificationAPI.groups(controller.signal, canManage.value)
     if (disposed) return
     groups.value = value
     now.value = Date.now()

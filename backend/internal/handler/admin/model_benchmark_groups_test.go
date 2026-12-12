@@ -16,8 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type benchmarkTargetStub struct{ calls int }
+type benchmarkTargetStub struct {
+	calls int
+	ids   []int64
+	err   error
+}
 
+func (s *benchmarkTargetStub) ExistingGroupIDs(context.Context) ([]int64, error) {
+	return s.ids, s.err
+}
 func (*benchmarkTargetStub) Groups(context.Context, int64) ([]service.BenchmarkGroupOption, error) {
 	return []service.BenchmarkGroupOption{{ID: 4, Name: "Premium"}}, nil
 }
@@ -97,6 +104,60 @@ func TestModelBenchmarkPublicEvaluationMode(t *testing.T) {
 		}
 		require.Equal(t, mode, feed.Items[0].EvaluationMode)
 	}
+}
+
+func TestModelBenchmarkGroupFiltersAreSetByTheOwningSite(t *testing.T) {
+	const header = "X-Sub2API-Benchmark-Group-IDs"
+	received := make(chan string, 1)
+	router, h := benchmarkPublicTestRouter(t, func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get(header)
+		_ = json.NewEncoder(w).Encode(benchmarkPublicFixture())
+	})
+	groups := &benchmarkTargetStub{ids: []int64{5, 9}}
+	h.groups = groups
+	router.GET("/showcase", h.Showcase)
+	router.GET("/results", h.Results)
+	router.GET("/from-site", func(c *gin.Context) { h.forward(c, "/sites/"+strings.Repeat("a", 32)+"/showcase?cursor=abc") })
+	router.GET("/runs", h.List)
+	request := func(path string) int {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set(header, "[42]")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	for _, path := range []string{"/showcase", "/from-site", "/results", "/public-results"} {
+		require.Equal(t, http.StatusOK, request(path))
+		require.Equal(t, "[5,9]", <-received)
+	}
+	require.Equal(t, http.StatusOK, request("/runs"))
+	require.Empty(t, <-received)
+	groups.ids = nil
+	require.Equal(t, http.StatusOK, request("/showcase"))
+	require.Equal(t, "[]", <-received)
+	groups.err = context.DeadlineExceeded
+	require.Equal(t, http.StatusServiceUnavailable, request("/showcase"))
+	require.Equal(t, http.StatusServiceUnavailable, request("/public-results"))
+	require.Empty(t, received)
+}
+
+func TestModelBenchmarkGroupFilterFitsWorkerHeaderLines(t *testing.T) {
+	ids := make([]int64, 10000)
+	for i := range ids {
+		ids[i] = 9007199254740991 - int64(i)
+	}
+	h := &ModelBenchmarkHandler{groups: &benchmarkTargetStub{ids: ids}}
+	req := httptest.NewRequest(http.MethodGet, "/showcase", nil)
+	require.NoError(t, h.setResultGroups(req))
+	var all []int64
+	const header = "X-Sub2API-Benchmark-Group-IDs"
+	for _, line := range req.Header.Values(header) {
+		require.Less(t, len(header)+len(line)+4, 65536)
+		var batch []int64
+		require.NoError(t, json.Unmarshal([]byte(line), &batch))
+		all = append(all, batch...)
+	}
+	require.Equal(t, ids, all)
 }
 
 func TestModelBenchmarkGroupPublicFeedHidesURL(t *testing.T) {

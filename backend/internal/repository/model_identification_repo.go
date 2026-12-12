@@ -12,16 +12,21 @@ type modelIdentificationRepository struct{ db *sql.DB }
 func NewModelIdentificationRepository(db *sql.DB) service.ModelIdentificationRepository {
 	return &modelIdentificationRepository{db: db}
 }
-func (r *modelIdentificationRepository) ListGroups(ctx context.Context) ([]*service.ModelIdentificationGroup, error) {
+func (r *modelIdentificationRepository) ListGroups(ctx context.Context, admin bool) ([]*service.ModelIdentificationGroup, error) {
 	rows, err := r.db.QueryContext(ctx, `
  SELECT p.id,p.group_id,p.model_id,p.cron_expression,p.enabled,
- p.last_run_at,p.next_run_at,p.created_at,p.updated_at,p.prompt,p.running_until,p.reasoning_effort,p.timeout_seconds,
+ CASE WHEN $1 THEN p.last_run_at ELSE history.last_finished_at END AS last_run_at,
+ p.next_run_at,p.created_at,p.updated_at,p.prompt,p.running_until,p.reasoning_effort,p.timeout_seconds,
  COALESCE(sg.name,g.name),g.protocol,sg.id,
- COALESCE((SELECT MAX(id) FROM degradation_test_results WHERE plan_id=p.id),0),
- (SELECT COUNT(*) FROM degradation_test_results WHERE plan_id=p.id)
+ COALESCE(history.latest_id,0),history.result_count
  FROM degradation_test_plans p JOIN model_identification_targets g ON g.id=p.group_id
  LEFT JOIN groups sg ON sg.id=g.display_group_id AND sg.deleted_at IS NULL
- ORDER BY COALESCE(sg.name,g.name),g.id`)
+ CROSS JOIN LATERAL (
+   SELECT MAX(id) AS latest_id, COUNT(*) AS result_count, MAX(finished_at) AS last_finished_at
+   FROM degradation_test_results
+   WHERE plan_id=p.id AND ($1 OR status='success')
+ ) history
+ ORDER BY COALESCE(sg.name,g.name),g.id`, admin)
 	if err != nil {
 		return nil, err
 	}

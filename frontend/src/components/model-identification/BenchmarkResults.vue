@@ -19,10 +19,12 @@
         <button type="button" class="ml-2 underline" :disabled="row.loading" @click="row.failedMore ? loadMore(row) : refreshRow(row)">{{ t('modelBenchmark.retry') }}</button>
       </p>
       <p v-if="row.loading && !row.items.length" role="status" class="py-4 text-sm text-gray-600 dark:text-gray-300">{{ t('modelBenchmark.loading') }}</p>
-      <p v-else-if="!row.items.length && !row.error" class="py-4 text-sm text-gray-600 dark:text-gray-300">{{ t(row.kind === 'site' ? 'modelBenchmark.noSharedResults' : 'modelBenchmark.noUserResults') }}</p>
+      <p v-else-if="!row.items.length && !row.cursor && !row.error" class="py-4 text-sm text-gray-600 dark:text-gray-300">
+        {{ t(row.kind === 'users' ? 'modelBenchmark.noUserResults' : row.sources.length ? 'modelBenchmark.noSourceResults' : 'modelBenchmark.noSharedResults') }}
+      </p>
       <BenchmarkGroupResults v-if="row.kind === 'site' && row.items.length" :items="row.items" :sources="row.sources" />
       <BenchmarkResultGallery v-else-if="row.items.length" :items="row.items" :display-name="t(row.title)" test-source="user" />
-      <div v-if="row.items.length" class="flex flex-wrap items-center justify-between gap-3 text-sm">
+      <div v-if="row.items.length || row.cursor" class="flex flex-wrap items-center justify-between gap-3 text-sm">
         <span class="text-gray-600 dark:text-gray-300" role="status">{{ t('modelBenchmark.loadedResults', { count: row.items.reduce((sum, item) => sum + item.results.length, 0) }) }}</span>
         <button v-if="row.cursor" type="button" class="btn btn-secondary" :disabled="row.loading" :data-testid="`${row.kind}-load-more`" @click="loadMore(row)">{{ t(row.loading ? 'modelBenchmark.loading' : 'modelBenchmark.loadMoreResults') }}</button>
         <span v-else class="text-gray-600 dark:text-gray-300">{{ t('modelBenchmark.allResultsLoaded') }}</span>
@@ -59,15 +61,28 @@ interface Row {
 const rows = reactive<Row[]>(['site', 'users'].map(kind => ({ kind: kind as Row['kind'], title: kind === 'site' ? 'modelBenchmark.showcase' : 'modelBenchmark.userResults', items: [], sources: [], cursor: null, pages: 1, loading: false, error: false, failedMore: false, revision: 0 })))
 const isCurrent = (row: Row, revision: number) => !controller.signal.aborted && row.revision === revision
 
+// Connected sites may still be using an older worker that sends diagnostics.
+function visibleSchedule(item: SharedSchedule, source: SharedDisplay['source_type'] | 'manual') {
+  if (!props.userMode || source === 'remote') return item
+  const results = item.results.flatMap(result => {
+    if (source === 'manual' && (result.test_source !== 'admin' || !result.group_id)) return [result]
+    if (result.status === 'failed' || result.status === 'interrupted') return []
+    return [{ ...result, request_error_count: undefined, request_error_details: undefined }]
+  })
+  return { ...item, results }
+}
+
 async function fetchPage(row: Row, cursor?: string) {
   const api = props.userMode ? userBenchmarks : benchmarks
   if (row.kind === 'users') {
     const page = await api.results(controller.signal, cursor)
-    return { items: page.items, sources: [] as SharedDisplay[], cursor: page.next_cursor ?? null }
+    return { items: page.items.map(item => visibleSchedule(item, 'manual')), sources: [] as SharedDisplay[], cursor: page.next_cursor ?? null }
   }
   const page = await api.showcase(controller.signal, cursor)
   return {
-    items: page.items.flatMap(source => source.items.map(item => ({ ...item, id: `${source.id}:${item.id}`, name: `${source.name} · ${item.name}` }))),
+    items: page.items.flatMap(source => source.items.map(item => ({
+      ...visibleSchedule(item, source.source_type), id: `${source.id}:${item.id}`, name: `${source.name} · ${item.name}`
+    }))),
     sources: page.items,
     cursor: page.next_cursor ?? null
   }

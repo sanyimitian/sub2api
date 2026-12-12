@@ -144,11 +144,11 @@ func TestModelBenchmarkUserAuthenticationAndScope(t *testing.T) {
 	adminResponse := httptest.NewRecorder()
 	router.ServeHTTP(adminResponse, adminRequest)
 	require.Equal(t, 200, adminResponse.Code)
-	require.Equal(t, "/results?cursor=next", gotPath)
+	require.Equal(t, "/results?cursor=next&hide_local_errors=1", gotPath)
 	id := strings.Repeat("a", 32)
 	for _, endpoint := range []struct{ method, path, workerPath string }{
-		{"GET", "/state", "/users/7/state"}, {"GET", "/showcase", "/showcase?cursor="},
-		{"GET", "/results?cursor=next&owner_user_id=8&role=admin", "/users/7/results?cursor=next"},
+		{"GET", "/state", "/users/7/state"}, {"GET", "/showcase?hide_local_errors=0", "/showcase?cursor=&hide_local_errors=1"},
+		{"GET", "/results?cursor=next&owner_user_id=8&role=admin", "/users/7/results?cursor=next&hide_local_errors=1"},
 		{"GET", "/runs?page=2&owner_user_id=8", "/users/7/runs?page=2"}, {"POST", "/runs", "/users/7/runs"},
 		{"GET", "/runs/" + id, "/users/7/runs/" + id},
 		{"POST", "/runs/" + id + "/rerun", "/users/7/runs/" + id + "/rerun"},

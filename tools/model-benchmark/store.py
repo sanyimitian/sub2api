@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from cryptography.fernet import Fernet, InvalidToken
 
 from transport import normalize_url
-from api_errors import summarize_api_errors
+from api_errors import request_errors, summarize_api_errors
 from scheduling import interval_duration, next_occurrence
 
 CATEGORIES = ("coding", "math", "reasoning")
@@ -48,6 +48,13 @@ def mask_result_url(value):
         name, dot, suffix = host.rpartition(".")
         masked = "*" * max(3, len(name) - 1) + name[-1:] + dot + suffix if name and dot else "****"
     return f"{parsed.scheme}://{masked}"
+
+
+def result_group_filter(group_ids):
+    """Match the run's original group, even after its schedule was retargeted."""
+    if group_ids is None:
+        return "", ()
+    return " AND (r.group_id IS NULL OR r.group_id IN (SELECT value FROM json_each(?)))", (json.dumps(group_ids),)
 
 
 def result_cursor(value, scope):
@@ -497,6 +504,16 @@ class Store:
         } for level in CODING_DIFFICULTIES}
         record["api_errors"] = sum(r["status"] == "api_error" for r in results)
         record["api_error_details"] = summarize_api_errors(results)
+        errors = []
+        for result in results:
+            question_errors = request_errors(result)
+            errors.extend(question_errors)
+            if detail:
+                result.pop("retry_errors", None)
+                result["request_error_count"] = len(question_errors)
+                result["request_error_details"] = summarize_api_errors(question_errors)
+        record["request_error_count"] = len(errors)
+        record["request_error_details"] = summarize_api_errors(errors)
         record["grading_errors"] = sum(r["status"] == "grading_error" for r in results)
         record["incomplete_responses"] = sum(r["status"] == "response_incomplete" for r in results)
         record["usage"] = {key: sum(r.get("usage", {}).get(key, 0) or 0 for r in results) for key in ("input_tokens", "output_tokens", "total_tokens")}
@@ -849,41 +866,50 @@ class Store:
                 db.execute("UPDATE runs SET status='cancelling' WHERE id=?", (run_id,))
         return self.detail(run_id)
 
-    def _shared_result(self, db, row):
+    def _shared_result(self, db, row, *, hide_request_errors=False):
         # Explicit whitelist: never publish targets, credentials, raw errors or answers.
         fields = ("id", "model", "effort", "evaluation_mode", "status", "created_at", "finished_at", "total", "completed", "passed",
                   "pass_rate", "categories", "suite_day", "suite_revision", "suite_fingerprint", "elapsed_seconds",
                   "usage", "api_errors", "api_error_details", "grading_errors", "incomplete_responses", "group_id", "group_name")
+        if not hide_request_errors:
+            fields += ("request_error_count", "request_error_details")
         suite = db.execute("SELECT * FROM suites WHERE id=?", (row["suite_id"],)).fetchone()
         record = self._public_run(row, suite)
         return {key: record[key] for key in fields if key not in ("group_id", "group_name") or row["group_id"] is not None}
 
-    def user_results(self, viewer_user_id=None, cursor="", viewer_site_id=""):
+    def user_results(self, viewer_user_id=None, cursor="", viewer_site_id="", group_ids=None, *, hide_local_errors=False):
         before = result_cursor(cursor, "users")
+        group_filter, params = result_group_filter(group_ids)
         with self.transaction() as db:
             # All one-off runs belong in this feed, including administrator runs
             # created before this feature. Schedule executions stay in showcase.
-            query = "SELECT *,julianday(finished_at) AS sort_time FROM runs WHERE deleted_at IS NULL AND schedule_id IS NULL AND finished_at IS NOT NULL"
-            params = ()
+            query = ("SELECT r.*,julianday(finished_at) AS sort_time FROM runs r"
+                     " WHERE deleted_at IS NULL AND schedule_id IS NULL AND finished_at IS NOT NULL" + group_filter)
+            if hide_local_errors:
+                # Retesting a local group schedule produces a one-off run.
+                query += " AND (r.group_id IS NULL OR r.owner_user_id IS NOT NULL OR r.status NOT IN ('failed','interrupted'))"
             if before:
                 query += " AND (julianday(finished_at),id) < (?,?)"
-                params = before[:2]
+                params += before[:2]
             rows = db.execute(query + " ORDER BY sort_time DESC,id DESC LIMIT ?", (*params, RESULT_PAGE_SIZE + 1)).fetchall()
             items = []
             for row in rows[:RESULT_PAGE_SIZE]:
                 visible = viewer_user_id is None or (row["owner_user_id"] == viewer_user_id and row["owner_site_id"] == viewer_site_id)
-                result = {**self._shared_result(db, row), "test_source": "admin" if row["owner_user_id"] is None else "user"}
+                local_retest = row["owner_user_id"] is None and row["group_id"] is not None
+                result = self._shared_result(db, row, hide_request_errors=hide_local_errors and local_retest)
+                result["test_source"] = "admin" if row["owner_user_id"] is None else "user"
                 if row["group_id"] is None:
                     result.update(base_url=row["base_url"] if visible else mask_result_url(row["base_url"]), url_masked=not visible)
                 items.append({"id": row["id"], "name": "", "model": row["model"], "effort": row["effort"], "results": [result]})
             last = rows[RESULT_PAGE_SIZE - 1] if len(rows) > RESULT_PAGE_SIZE else None
             return {"items": items, "next_cursor": encode_result_cursor((last["sort_time"], last["id"], ""), "users") if last else None}
 
-    def public_results(self):
+    def public_results(self, group_ids=None):
         # 对外订阅协议保留原来的全局条数限制，页面历史另行分页。
+        group_filter, params = result_group_filter(group_ids)
         with self.transaction() as db:
             rows = db.execute("""SELECT r.*,s.name AS schedule_name FROM runs r JOIN schedules s ON s.id=r.schedule_id
-                WHERE s.public_results=1 AND s.deleted=0 AND r.deleted_at IS NULL AND r.finished_at IS NOT NULL
-                ORDER BY julianday(r.finished_at) DESC,r.rowid DESC LIMIT 20""").fetchall()
+                WHERE s.public_results=1 AND s.deleted=0 AND r.deleted_at IS NULL AND r.finished_at IS NOT NULL"""
+                + group_filter + " ORDER BY julianday(r.finished_at) DESC,r.rowid DESC LIMIT 20", params).fetchall()
             items = [{**self._shared_result(db, row), **({"base_url": mask_result_url(row["base_url"]), "url_masked": True} if row["group_id"] is None else {}), "schedule_id": row["schedule_id"], "schedule_name": row["schedule_name"]} for row in rows]
             return {"version": 2, "generated_at": now(), "limit": 20, "items": items}

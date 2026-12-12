@@ -56,6 +56,27 @@ beforeEach(() => {
   vi.mocked(modelIdentificationAPI.results).mockResolvedValue([])
 })
 describe('shared model identification page', () => {
+  it.each([
+    { admin: false, remote: false, expected: [1] },
+    { admin: true, remote: false, expected: [2, 1] },
+    { admin: false, remote: true, expected: [2, 1] }
+  ])('仅对本站普通浏览隐藏失败作品 (admin=$admin, remote=$remote)', async ({ admin, remote, expected }) => {
+    auth.isAdmin = admin
+    vi.mocked(modelIdentificationAPI.source).mockResolvedValue({ source_url: remote ? 'https://other.example' : '', read_only: remote })
+    vi.mocked(modelIdentificationAPI.groups).mockResolvedValue([{ ...group(1), result_count: 2 }])
+    const success = { id: 1, plan_id: 1, model_id: 'model', prompt: 'pelican', status: 'success',
+      response_text: '<svg/>', error_message: '', latency_ms: 10, started_at: '', finished_at: '', created_at: '' }
+    vi.mocked(modelIdentificationAPI.results).mockResolvedValue([
+      { ...success, id: 2, status: 'failed', response_text: '', error_message: 'test failed' }, success
+    ])
+    const wrapper = mount(ModelIdentificationView, { global: { stubs } })
+    await flushPromises()
+    expect(modelIdentificationAPI.groups).toHaveBeenCalledWith(expect.any(AbortSignal), admin && !remote)
+    expect(modelIdentificationAPI.results).toHaveBeenCalledWith(1, expect.any(AbortSignal), admin && !remote)
+    const results = wrapper.getComponent({ name: 'IdentificationGallery' }).props('results')
+    expect(results.map((result: { id: number }) => result.id)).toEqual(expected)
+  })
+
   it('访客可以读取结果并保存独立的分组偏好', async () => {
     auth.user = null
     const wrapper = mount(ModelIdentificationView, { global: { stubs } })

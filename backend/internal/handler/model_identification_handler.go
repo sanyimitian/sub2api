@@ -18,7 +18,7 @@ import (
 
 type modelIdentificationService interface {
 	AdminConfig(context.Context, int64) (*service.ModelIdentificationAdminConfig, error)
-	ListGroups(context.Context) ([]*service.ModelIdentificationGroup, error)
+	ListGroups(context.Context, bool) ([]*service.ModelIdentificationGroup, error)
 	GetPlan(context.Context, int64) (*service.DegradationTestPlan, error)
 	Save(context.Context, int64, service.ModelIdentificationInput) (*service.DegradationTestPlan, error)
 	Delete(context.Context, int64) error
@@ -55,6 +55,14 @@ func (h *ModelIdentificationHandler) Config(c *gin.Context) {
 }
 
 func (h *ModelIdentificationHandler) List(c *gin.Context) {
+	h.listGroups(c, false)
+}
+
+func (h *ModelIdentificationHandler) AdminList(c *gin.Context) {
+	h.listGroups(c, true)
+}
+
+func (h *ModelIdentificationHandler) listGroups(c *gin.Context, admin bool) {
 	c.Header(service.ModelIdentificationInstanceHeader, h.source.InstanceID())
 	source, ok := h.readSource(c)
 	if !ok {
@@ -65,7 +73,7 @@ func (h *ModelIdentificationHandler) List(c *gin.Context) {
 	if source.ReadOnly {
 		groups, err = h.source.Groups(c.Request.Context(), source.SourceURL, true)
 	} else {
-		groups, err = h.svc.ListGroups(c.Request.Context())
+		groups, err = h.svc.ListGroups(c.Request.Context(), admin)
 	}
 	if err != nil {
 		response.InternalError(c, "无法加载模型鉴定分组")

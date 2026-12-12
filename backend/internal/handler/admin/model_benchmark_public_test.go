@@ -144,6 +144,13 @@ func TestModelBenchmarkPublicRejectsMalformedAndOversizedWorkerData(t *testing.T
 		{"bad counts", func(f map[string]any) { f["items"].([]any)[0].(map[string]any)["passed"] = 2 }},
 		{"negative incomplete count", func(f map[string]any) { f["items"].([]any)[0].(map[string]any)["incomplete_responses"] = -1 }},
 		{"excess incomplete count", func(f map[string]any) { f["items"].([]any)[0].(map[string]any)["incomplete_responses"] = 2 }},
+		{"negative request errors", func(f map[string]any) { f["items"].([]any)[0].(map[string]any)["request_error_count"] = -1 }},
+		{"excess request errors", func(f map[string]any) { f["items"].([]any)[0].(map[string]any)["request_error_count"] = 5 }},
+		{"mismatched request errors", func(f map[string]any) {
+			item := f["items"].([]any)[0].(map[string]any)
+			item["request_error_count"] = 1
+			item["request_error_details"] = []any{map[string]any{"code": "http_error", "count": 2, "http_status": 503}}
+		}},
 		{"unknown category", func(f map[string]any) {
 			f["items"].([]any)[0].(map[string]any)["categories"].(map[string]any)["secret"] = map[string]int{}
 		}},
@@ -159,6 +166,38 @@ func TestModelBenchmarkPublicRejectsMalformedAndOversizedWorkerData(t *testing.T
 			require.Equal(t, 502, w.Code)
 		})
 	}
+}
+
+func TestModelBenchmarkRequestErrorsCanHaveMoreGroupsThanQuestions(t *testing.T) {
+	details := make([]benchmarkAPIErrorDetail, 0, 101)
+	for status := 300; status <= 400; status++ {
+		details = append(details, benchmarkAPIErrorDetail{Code: "http_error", HTTPStatus: &status, Count: 1})
+	}
+	require.True(t, validBenchmarkAPIErrors(details, 101))
+	require.False(t, validBenchmarkAPIErrors(details, 100))
+}
+
+func TestModelBenchmarkPublicPreservesRecoveredRequestErrors(t *testing.T) {
+	fixture := benchmarkPublicFixture()
+	item := fixture["items"].([]any)[0].(map[string]any)
+	item["request_error_count"] = 3
+	item["request_error_details"] = []any{map[string]any{
+		"code": "http_error", "count": 3, "http_status": 400, "message": "private-secret",
+	}}
+	data, err := json.Marshal(fixture)
+	require.NoError(t, err)
+	feed, err := decodeBenchmarkPublicFeed(data)
+	require.NoError(t, err)
+	r := feed.Items[0]
+	require.Equal(t, 3, *r.RequestErrorCount)
+	require.Len(t, r.RequestErrorDetails, 1)
+	require.Equal(t, 400, *r.RequestErrorDetails[0].HTTPStatus)
+	require.Equal(t, 3, r.RequestErrorDetails[0].Count)
+	require.Zero(t, r.APIErrors)
+	require.Equal(t, 100.0, *r.PassRate)
+	out, err := json.Marshal(feed)
+	require.NoError(t, err)
+	require.NotContains(t, string(out), "private-secret")
 }
 
 func TestModelBenchmarkPublicPreservesIncompleteResponses(t *testing.T) {

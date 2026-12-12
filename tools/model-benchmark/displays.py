@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
-from store import CATEGORIES, EFFORTS, Problem, RESULT_PAGE_SIZE, result_cursor, encode_result_cursor, mask_result_url
+from store import CATEGORIES, EFFORTS, Problem, RESULT_PAGE_SIZE, result_cursor, encode_result_cursor, mask_result_url, result_group_filter
 from transport import RequestFailure, public_addresses
 from api_errors import sanitize_api_error_details
 
@@ -181,6 +181,11 @@ def sanitize_feed(data):
                     record[key] = integer(result[key])
             if "api_error_details" in result:
                 record["api_error_details"] = sanitize_api_error_details(result["api_error_details"], record.get("api_errors", 0))
+            if "request_error_count" in result:
+                record["request_error_count"] = integer(result["request_error_count"], 4 * record["completed"])
+            if "request_error_details" in result:
+                record["request_error_details"] = sanitize_api_error_details(
+                    result["request_error_details"], record.get("request_error_count", 0))
             results.append(record)
         schedule["results"] = sorted(results, key=lambda r: r["finished_at"], reverse=True)
         output.append(schedule)
@@ -313,9 +318,10 @@ class Displays:
                 (json.dumps(results) if results is not None else current["cache"], stamp if results is not None else current["last_success_at"],
                  error, self.store.clock().timestamp() + current["refresh_minutes"] * 60, item["id"]))
 
-    def showcase(self, cursor=""):
+    def showcase(self, cursor="", group_ids=None, *, hide_local_errors=False):
         """所有启用来源共享一页额度；本地历史不受旧展示数量配置截断。"""
         before = result_cursor(cursor, "site")
+        group_filter, group_params = result_group_filter(group_ids)
         with self.store.transaction() as db:
             sources, candidates = {}, []
             for row in db.execute("SELECT * FROM displays WHERE enabled=1 ORDER BY rowid"):
@@ -326,8 +332,16 @@ class Displays:
                     schedule = db.execute("SELECT * FROM schedules WHERE id=? AND public_results=1 AND deleted=0", (row["schedule_id"],)).fetchone()
                     if schedule is None:
                         continue
-                    query = "SELECT *,julianday(finished_at) AS sort_time FROM runs WHERE deleted_at IS NULL AND schedule_id=? AND finished_at IS NOT NULL"
-                    params = (schedule["id"],)
+                    query = ("SELECT r.*,julianday(finished_at) AS sort_time FROM runs r"
+                             " WHERE deleted_at IS NULL AND schedule_id=? AND finished_at IS NOT NULL" + group_filter)
+                    if hide_local_errors:
+                        query += " AND r.status NOT IN ('failed','interrupted')"
+                    params = (schedule["id"], *group_params)
+                    # Suppress orphaned display labels, but keep visible history
+                    # from a previous target on every page of the source list.
+                    if group_ids is not None and schedule["group_id"] is not None and schedule["group_id"] not in group_ids:
+                        if db.execute(query + " LIMIT 1", params).fetchone() is None:
+                            continue
                     if before:
                         query += " AND (julianday(finished_at),id,?,?) < (?,?,?,?)"
                         params += (row["id"], schedule["id"], *before)
@@ -344,7 +358,12 @@ class Displays:
                 sources[row["id"]] = source
             candidates.sort(key=lambda item: item[0], reverse=True)
             for key, source, schedule, row in candidates[:RESULT_PAGE_SIZE]:
-                result = {**self.store._shared_result(db, row), **({"base_url": mask_result_url(row["base_url"]), "url_masked": True} if row["group_id"] is None else {})} if source["source_type"] == "local" else row
+                if source["source_type"] == "local":
+                    result = self.store._shared_result(db, row, hide_request_errors=hide_local_errors)
+                    if row["group_id"] is None:
+                        result.update(base_url=mask_result_url(row["base_url"]), url_masked=True)
+                else:
+                    result = row
                 group = next((item for item in source["items"] if item["id"] == schedule["id"]), None)
                 if group is None:
                     group = {"id": schedule["id"], "name": schedule["name"], "model": result["model"], "effort": result["effort"], "results": []}

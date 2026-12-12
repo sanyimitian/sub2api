@@ -33,7 +33,12 @@ type BenchmarkGroupTarget struct {
 
 type benchmarkGroupAdmin interface {
 	GetGroup(context.Context, int64) (*Group, error)
+	GetAllGroupsIncludingInactive(context.Context) ([]Group, error)
 	GetGroupModelsListCandidates(context.Context, int64, string) ([]string, error)
+}
+
+type benchmarkGroupIDLister interface {
+	ListExistingIDs(context.Context) ([]int64, error)
 }
 
 type benchmarkGroupKeys interface {
@@ -45,14 +50,16 @@ type benchmarkGroupKeys interface {
 // Group tests use normal gateway authentication and billing. Credentials are
 // prepared on the server and are never returned by the options endpoints.
 type ModelBenchmarkGroupService struct {
-	admin   benchmarkGroupAdmin
-	keys    benchmarkGroupKeys
-	baseURL func(context.Context) (string, error)
-	mu      sync.Mutex
+	admin    benchmarkGroupAdmin
+	keys     benchmarkGroupKeys
+	groupIDs benchmarkGroupIDLister
+	baseURL  func(context.Context) (string, error)
+	mu       sync.Mutex
 }
 
 func NewModelBenchmarkGroupService(admin AdminService, keys *APIKeyService, settings *SettingService) *ModelBenchmarkGroupService {
-	return &ModelBenchmarkGroupService{admin: admin, keys: keys, baseURL: func(ctx context.Context) (string, error) {
+	groupIDs, _ := keys.groupRepo.(benchmarkGroupIDLister)
+	return &ModelBenchmarkGroupService{admin: admin, keys: keys, groupIDs: groupIDs, baseURL: func(ctx context.Context) (string, error) {
 		raw, err := settings.settingRepo.GetValue(ctx, SettingKeyAPIBaseURL)
 		if err != nil && !errors.Is(err, ErrSettingNotFound) {
 			return "", errors.New("无法读取本站 API 地址配置")
@@ -62,6 +69,23 @@ func NewModelBenchmarkGroupService(admin AdminService, keys *APIKeyService, sett
 		}
 		return benchmarkGatewayURL(raw)
 	}}
+}
+
+// ExistingGroupIDs checks existence independently of the viewer's key permissions.
+// The production repository can do this without loading account counts or model settings.
+func (s *ModelBenchmarkGroupService) ExistingGroupIDs(ctx context.Context) ([]int64, error) {
+	if s.groupIDs != nil {
+		return s.groupIDs.ListExistingIDs(ctx)
+	}
+	groups, err := s.admin.GetAllGroupsIncludingInactive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(groups))
+	for _, group := range groups {
+		ids = append(ids, group.ID)
+	}
+	return ids, nil
 }
 
 func benchmarkGatewayURL(raw string) (string, error) {

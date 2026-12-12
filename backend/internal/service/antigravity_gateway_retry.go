@@ -23,22 +23,24 @@ import (
 
 // antigravityRetryLoopParams 重试循环的参数
 type antigravityRetryLoopParams struct {
-	ctx             context.Context
-	prefix          string
-	account         *Account
-	proxyURL        string
-	accessToken     string
-	action          string
-	body            []byte
-	c               *gin.Context
-	httpUpstream    HTTPUpstream
-	settingService  *SettingService
-	accountRepo     AccountRepository // 用于智能重试的模型级别限流
-	handleError     func(ctx context.Context, prefix string, account *Account, statusCode int, headers http.Header, body []byte, requestedModel string, groupID int64, sessionHash string, isStickySession bool) *handleModelRateLimitResult
-	requestedModel  string // 用于限流检查的原始请求模型
-	isStickySession bool   // 是否为粘性会话（用于账号切换时的缓存计费判断）
-	groupID         int64  // 用于模型级限流时清除粘性会话
-	sessionHash     string // 用于模型级限流时清除粘性会话
+	ctx                    context.Context
+	generationTest         bool
+	generationSmartRetries int
+	prefix                 string
+	account                *Account
+	proxyURL               string
+	accessToken            string
+	action                 string
+	body                   []byte
+	c                      *gin.Context
+	httpUpstream           HTTPUpstream
+	settingService         *SettingService
+	accountRepo            AccountRepository // 用于智能重试的模型级别限流
+	handleError            func(ctx context.Context, prefix string, account *Account, statusCode int, headers http.Header, body []byte, requestedModel string, groupID int64, sessionHash string, isStickySession bool) *handleModelRateLimitResult
+	requestedModel         string // 用于限流检查的原始请求模型
+	isStickySession        bool   // 是否为粘性会话（用于账号切换时的缓存计费判断）
+	groupID                int64  // 用于模型级限流时清除粘性会话
+	sessionHash            string // 用于模型级限流时清除粘性会话
 }
 
 // antigravityRetryLoopResult 重试循环的结果
@@ -85,9 +87,10 @@ func accountHasAntigravityPaidTier(account *Account) bool {
 type smartRetryAction int
 
 const (
-	smartRetryActionContinue      smartRetryAction = iota // 继续默认重试逻辑
-	smartRetryActionBreakWithResp                         // 结束循环并返回 resp
-	smartRetryActionContinueURL                           // 继续 URL fallback 循环
+	smartRetryActionContinue        smartRetryAction = iota // 继续默认重试逻辑
+	smartRetryActionBreakWithResp                           // 结束循环并返回 resp
+	smartRetryActionContinueURL                             // 继续 URL fallback 循环
+	smartRetryActionRetryGeneration                         // 生成测试在外层共用请求次数
 )
 
 // smartRetryResult 智能重试的结果
@@ -216,7 +219,7 @@ func (s *AntigravityGatewayService) handleSmartRetry(p antigravityRetryLoopParam
 		if retryAfter > waitDuration {
 			waitDuration = retryAfter
 		}
-		for attempt := 1; attempt <= maxAttempts; attempt++ {
+		for attempt := p.generationSmartRetries + 1; attempt <= maxAttempts; attempt++ {
 			log.Printf("%s status=%d oauth_smart_retry attempt=%d/%d delay=%v model=%s account=%d",
 				p.prefix, resp.StatusCode, attempt, maxAttempts, waitDuration, modelName, p.account.ID)
 
@@ -227,6 +230,11 @@ func (s *AntigravityGatewayService) handleSmartRetry(p antigravityRetryLoopParam
 				log.Printf("%s status=context_canceled_during_smart_retry", p.prefix)
 				return &smartRetryResult{action: smartRetryActionBreakWithResp, err: p.ctx.Err()}
 			case <-timer.C:
+			}
+
+			// 生成测试在外层发送并判断下一次响应，避免嵌套重试超限或把 400/502 当作成功。
+			if p.generationTest {
+				return &smartRetryResult{action: smartRetryActionRetryGeneration}
 			}
 
 			// 智能重试：创建新请求
@@ -592,11 +600,15 @@ func (s *AntigravityGatewayService) antigravityRetryLoop(p antigravityRetryLoopP
 		return truncateString(string(body), maxBytes)
 	}
 
+	maxAttempts := antigravityMaxRetries
+	if p.generationTest {
+		maxAttempts = generationTestMaxRetries + 1
+	}
 urlFallbackLoop:
 	for urlIdx, baseURL := range availableURLs {
 		usedBaseURL = baseURL
 		allAttemptsInternal500 := true // 追踪本轮所有 attempt 是否全部命中 INTERNAL 500
-		for attempt := 1; attempt <= antigravityMaxRetries; attempt++ {
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			select {
 			case <-p.ctx.Done():
 				logger.LegacyPrintf("service.antigravity_gateway", "%s status=context_canceled error=%v", p.prefix, p.ctx.Err())
@@ -643,6 +655,17 @@ urlFallbackLoop:
 				return nil, fmt.Errorf("upstream request failed after retries: %w", err)
 			}
 
+			// 生成测试只让最终失败进入错误策略，避免可重试的响应提前结束测试。
+			generationFailure := p.generationTest && isGenerationRetryStatus(resp.StatusCode)
+			if generationFailure && attempt < maxAttempts {
+				allAttemptsInternal500 = false
+				_ = resp.Body.Close()
+				if err := sleepWithContext(p.ctx, retryBackoffDelay(attempt)); err != nil {
+					return nil, err
+				}
+				continue
+			}
+
 			// 统一处理错误响应
 			if resp.StatusCode >= 400 {
 				respBody := s.readUpstreamErrorBody(resp)
@@ -670,11 +693,21 @@ urlFallbackLoop:
 					break urlFallbackLoop
 				}
 
+				// 最后一次请求也可能返回 429，此时不能再进入智能重试或积分重试。
+				if p.generationTest && attempt == maxAttempts {
+					resp.Body = io.NopCloser(bytes.NewReader(respBody))
+					break urlFallbackLoop
+				}
+
 				// 429/503 限流处理：区分 URL 级别限流、智能重试和账户配额限流
 				if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 					// 尝试智能重试处理（OAuth 账号专用）
 					smartResult := s.handleSmartRetry(p, resp, respBody, baseURL, urlIdx, availableURLs)
 					switch smartResult.action {
+					case smartRetryActionRetryGeneration:
+						p.generationSmartRetries++
+						allAttemptsInternal500 = false
+						continue
 					case smartRetryActionContinueURL:
 						continue urlFallbackLoop
 					case smartRetryActionBreakWithResp:

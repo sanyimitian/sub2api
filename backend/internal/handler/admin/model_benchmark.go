@@ -316,17 +316,13 @@ func (h *ModelBenchmarkHandler) User(c *gin.Context) {
 		return
 	}
 	path := strings.TrimPrefix(c.FullPath(), "/api/v1/model-benchmarks")
-	if path == "/showcase" {
-		h.Showcase(c)
-		return
-	}
-	if path == "/results" {
+	if path == "/showcase" || path == "/results" {
 		role, _ := middleware.GetUserRoleFromContext(c)
-		if role == service.RoleAdmin {
-			h.Results(c)
-		} else {
-			h.forward(c, "/users/"+strconv.FormatInt(subject.UserID, 10)+"/results?"+benchmarkResultQuery(c))
+		if path == "/results" && role != service.RoleAdmin {
+			path = "/users/" + strconv.FormatInt(subject.UserID, 10) + path
 		}
+		// Keep the user page's local test diagnostics separate from the admin view.
+		h.forward(c, path+"?"+benchmarkResultQuery(c)+"&hide_local_errors=1")
 		return
 	}
 	if id := c.Param("id"); id != "" {
@@ -504,6 +500,11 @@ func (h *ModelBenchmarkHandler) forwardWith(c *gin.Context, path string, transfo
 	}
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Content-Type", "application/json")
+	// Covers connected sites and one-off retests of a grouped schedule too.
+	if (strings.HasSuffix(req.URL.Path, "/showcase") || strings.HasSuffix(req.URL.Path, "/results")) && h.setResultGroups(req) != nil {
+		response.Error(c, http.StatusServiceUnavailable, "无法读取测试分组")
+		return
+	}
 	res, err := h.client.Do(req)
 	if err != nil {
 		response.Error(c, http.StatusServiceUnavailable, "Model benchmark worker is unavailable")

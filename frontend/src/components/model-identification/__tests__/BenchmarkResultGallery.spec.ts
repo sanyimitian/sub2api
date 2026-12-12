@@ -82,6 +82,17 @@ describe('benchmark result gallery', () => {
     expect(wrapper.text()).toContain('modelBenchmark.statuses.failed')
     expect(wrapper.text()).toContain('modelBenchmark.apiErrorUnknown {"count":2}')
   })
+  it('shows recovered request errors alongside the final score on cards and in details', async () => {
+    const items = groups().slice(0, 1)
+    items[0].results = [{ ...result, request_error_count: 2, request_error_details: [{ code: 'http_error', http_status: 503, count: 2 }] }]
+    const wrapper = render(items)
+    const card = wrapper.get('[data-shared-result="old"]')
+    expect(card.text()).toContain('modelBenchmark.requestErrorCount {"count":2}')
+    expect(card.text()).toContain('HTTP 503 ×2')
+    await card.trigger('click')
+    expect(wrapper.get('[data-testid="shared-result-detail"]').text()).toContain('HTTP 503 ×2')
+    expect(wrapper.get('[data-testid="shared-detail-pass-rate"]').text()).toContain('90')
+  })
   it('shows incomplete responses separately in both the card and summary', async () => {
     const items = groups()
     items[0].results = [{ ...result, status: 'failed', pass_rate: null, incomplete_responses: 6 }]

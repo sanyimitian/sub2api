@@ -712,6 +712,11 @@ func (r *groupRepository) ListActive(ctx context.Context) ([]service.Group, erro
 	return outGroups, nil
 }
 
+// ListExistingIDs includes disabled groups, but never soft-deleted groups.
+func (r *groupRepository) ListExistingIDs(ctx context.Context) ([]int64, error) {
+	return r.client.Group.Query().Where(group.DeletedAtIsNil()).IDs(ctx)
+}
+
 func (r *groupRepository) ListActiveIDs(ctx context.Context) ([]int64, error) {
 	if r.sql != nil {
 		rows, err := r.sql.QueryContext(ctx, `

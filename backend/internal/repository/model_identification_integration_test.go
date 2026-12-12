@@ -64,14 +64,14 @@ func TestModelIdentificationGroupLifecyclePostgres(t *testing.T) {
 		if i%2 == 1 {
 			status = "failed"
 		}
-		_, err = records.Create(ctx, &service.DegradationTestResult{PlanID: plan.ID, ModelID: "test-model", Prompt: "prompt", Status: status, ResponseText: "<svg></svg>", StartedAt: now, FinishedAt: now})
+		_, err = records.Create(ctx, &service.DegradationTestResult{PlanID: plan.ID, ModelID: "test-model", Prompt: "prompt", Status: status, ResponseText: "<svg></svg>", StartedAt: now, FinishedAt: now.Add(time.Duration(i) * time.Second)})
 		require.NoError(t, err)
 	}
 	require.NoError(t, records.PruneOldResults(ctx, plan.ID, 24))
 	rows, err := records.ListByPlanID(ctx, plan.ID, 24)
 	require.NoError(t, err)
 	require.Len(t, rows, 24)
-	groups, err := shared.ListGroups(ctx)
+	groups, err := shared.ListGroups(ctx, true)
 	require.NoError(t, err)
 	var own *service.ModelIdentificationGroup
 	for _, g := range groups {
@@ -82,12 +82,25 @@ func TestModelIdentificationGroupLifecyclePostgres(t *testing.T) {
 	require.NotNil(t, own)
 	require.Equal(t, 24, own.ResultCount)
 	require.Equal(t, rows[0].ID, own.LatestResultID)
+	public, err := shared.ListGroups(ctx, false)
+	require.NoError(t, err)
+	var visible *service.ModelIdentificationGroup
+	for _, g := range public {
+		if g.GroupID == group.ID {
+			visible = g
+		}
+	}
+	require.NotNil(t, visible)
+	require.Equal(t, 12, visible.ResultCount)
+	require.Equal(t, rows[1].ID, visible.LatestResultID)
+	require.NotNil(t, visible.Plan.LastRunAt)
+	require.True(t, visible.Plan.LastRunAt.Equal(rows[1].FinishedAt))
 	_, err = integrationDB.ExecContext(ctx, "UPDATE degradation_test_results SET created_at = NOW() - INTERVAL '8 days' WHERE id=$1", rows[0].ID)
 	require.NoError(t, err)
 	rows, err = records.ListByPlanID(ctx, plan.ID, 24)
 	require.NoError(t, err)
 	require.Len(t, rows, 24, "long intervals must still retain the latest 24 runs")
-	groups, err = shared.ListGroups(ctx)
+	groups, err = shared.ListGroups(ctx, true)
 	require.NoError(t, err)
 	for _, g := range groups {
 		if g.GroupID == group.ID {
@@ -263,7 +276,7 @@ func TestModelIdentificationDisplayGroupLifecycle(t *testing.T) {
 		require.Equal(t, association, current.DisplayGroupID)
 		require.Equal(t, target.Endpoint, current.Endpoint)
 		require.Equal(t, target.EncryptedAPIKey, current.EncryptedAPIKey)
-		groups, err := repo.ListGroups(ctx)
+		groups, err := repo.ListGroups(ctx, false)
 		require.NoError(t, err)
 		found := false
 		for _, group := range groups {

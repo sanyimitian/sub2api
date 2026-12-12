@@ -274,7 +274,9 @@ class DisplayTests(Fixture):
         self.assertEqual(upgraded.execution_settings()["max_concurrency"], 5)
 
     def test_export_is_latest_twenty_and_showcase_ignores_legacy_limit(self):
-        first, _ = self.feed()
+        # Keep the seed result older than the synthetic timestamps, regardless of today's date.
+        with patch("store.now", side_effect=lambda: self.date.isoformat()):
+            first, _ = self.feed()
         second = self.plan(name="Second")
         private = self.plan(name="Private", public_results=False)
         ids = []

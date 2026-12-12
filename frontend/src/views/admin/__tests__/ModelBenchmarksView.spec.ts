@@ -52,6 +52,21 @@ beforeEach(() => {
 })
 
 describe('administrator model benchmarks', () => {
+  it('管理端保留本站失败记录和重试报错明细', async () => {
+    const failed = run({ status: 'failed', pass_rate: null, request_error_count: 4,
+      request_error_details: [{ code: 'http_error', http_status: 503, count: 4 }] })
+    vi.mocked(benchmarks.showcase).mockResolvedValue({ items: [{
+      id: 'local', name: 'Local', source_type: 'local', last_success_at: null, stale: false, pending: false,
+      items: [{ id: 'plan', name: 'Daily', model: failed.model, effort: failed.effort, results: [failed] }]
+    }] })
+    const wrapper = render(true)
+    await flushPromises()
+    const card = wrapper.get('[data-shared-result="run-one"]')
+    expect(card.text()).toContain('HTTP 503')
+    await card.trigger('click')
+    expect(wrapper.findAll('[data-testid="benchmark-request-errors"]')).toHaveLength(2)
+  })
+
   it.each(['claude_code', 'gemini'] as const)('submits %s mode and labels its results without changing the default', async mode => {
     vi.mocked(benchmarks.list).mockResolvedValue({ items: [run({ evaluation_mode: mode })], total: 1, page_size: 20 })
     vi.mocked(benchmarks.create).mockResolvedValue(run({ status: 'queued', evaluation_mode: mode }))

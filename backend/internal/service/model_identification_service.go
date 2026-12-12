@@ -37,7 +37,7 @@ type ModelIdentificationAdminConfig struct {
 	Protocol       string `json:"protocol"`
 }
 type ModelIdentificationRepository interface {
-	ListGroups(context.Context) ([]*ModelIdentificationGroup, error)
+	ListGroups(context.Context, bool) ([]*ModelIdentificationGroup, error)
 	GetTarget(context.Context, int64) (*ModelIdentificationTarget, error)
 	Save(context.Context, *ModelIdentificationTarget, *DegradationTestPlan) (*DegradationTestPlan, error)
 	Delete(context.Context, int64) error
@@ -62,8 +62,8 @@ type ModelIdentificationService struct {
 func NewModelIdentificationService(plans *DegradationTestService, repo ModelIdentificationRepository, encryptor SecretEncryptor) *ModelIdentificationService {
 	return &ModelIdentificationService{plans: plans, repo: repo, encryptor: encryptor}
 }
-func (s *ModelIdentificationService) ListGroups(ctx context.Context) ([]*ModelIdentificationGroup, error) {
-	return s.repo.ListGroups(ctx)
+func (s *ModelIdentificationService) ListGroups(ctx context.Context, admin bool) ([]*ModelIdentificationGroup, error) {
+	return s.repo.ListGroups(ctx, admin)
 }
 
 // 共享接口不能读取或操作原有私有账号测试。
@@ -193,11 +193,10 @@ func (s *ModelIdentificationService) Results(ctx context.Context, id int64, admi
 	}
 	out := make([]*DegradationTestResult, 0, len(results))
 	for _, result := range results {
-		copy := *result
-		if !admin && copy.Status != "success" {
-			copy.ErrorMessage = "本次检测失败，请等待下次检测或联系管理员"
-			copy.ResponseText = ""
+		if !admin && result.Status != "success" {
+			continue
 		}
+		copy := *result
 		out = append(out, &copy)
 	}
 	return out, nil

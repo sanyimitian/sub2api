@@ -16,6 +16,7 @@ Accept: application/json
 本站分组测试的每条结果新增可选字段 `group_id`（正整数）和 `group_name`（测试时的分组名称快照），并省略 `base_url`。展示时使用「分组名称 + model」；旧任务没有分组字段，不应根据网址猜测分组。协议版本仍为 v2，兼容已有的外站结果订阅。
 按结束时间倒序排列，结束时间相同时按记录入库顺序倒序；不足 20 条时返回全部，暂无结果时返回空列表。
 新任务可能尚无结果。暂停任务仍可导出已公开成绩；关闭公开或删除任务后停止导出。
+已删除分组的结果在选取最近 20 条之前排除。同名重建的分组只导出新 ID 的记录。停用分组仍可导出历史成绩，无分组的旧任务不受影响。
 手动测试、用户测试、外站导入数据均不在此接口中。分组测试不返回请求地址；旧任务仅返回后端脱敏的 `base_url`，并带有 `url_masked: true`。响应不含凭据、模型答案或原始错误。
 
 响应示例：
@@ -56,6 +57,11 @@ Accept: application/json
         "usage": { "input_tokens": 22000, "output_tokens": 38000, "total_tokens": 60000 },
         "api_errors": 0,
         "api_error_details": [],
+        "request_error_count": 3,
+        "request_error_details": [
+          { "code": "http_error", "http_status": 502, "count": 2 },
+          { "code": "http_error", "http_status": 400, "count": 1 }
+        ],
         "grading_errors": 0,
         "incomplete_responses": 0
       }
@@ -78,6 +84,11 @@ Accept: application/json
 只有 `http_error` 带 300–599 的整数 `http_status`；每组 `count` 为 1–100，分组不重复，总数不超过 `api_errors`。
 不包含上游原始文本、响应头、密钥或答案，未知字段会被移除。旧记录从已保存的逐题错误生成摘要，无需重新测试；
 旧来源不提供摘要或只提供部分分组时，剩余数量显示通用请求异常，不猜测错误码。接口版本仍为 v2。
+
+可选字段 `request_error_count` 统计所有失败的请求，包括重试前的错误和最后一次请求的错误，范围为 0 至 `4 × completed`。
+主动停止、评分异常和响应未完成不计入。重试成功后按最终答案评分，因此示例中有 3 次请求报错，`api_errors` 仍为 0。
+`request_error_details` 沿用上述分组格式，每组 `count` 为正整数，合计不超过 `request_error_count`。
+旧记录中可以根据尝试次数还原、但缺少错误类型的报错按 `unknown` 统计。旧来源缺少总次数时，页面不显示这项统计。
 
 浏览器调用：
 

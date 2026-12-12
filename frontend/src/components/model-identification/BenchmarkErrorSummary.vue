@@ -1,18 +1,22 @@
 <template>
-  <div v-if="lines.length" class="space-y-1 rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-800 dark:bg-amber-900/20 dark:text-amber-200" data-testid="benchmark-error-summary">
-    <p class="font-medium">{{ t('modelBenchmark.errorSummaryTitle') }}</p>
-    <p v-for="(line, index) in lines" :key="index">{{ line }}</p>
-    <p v-if="result.status === 'failed'">{{ t('modelBenchmark.errorScoreUnavailable') }}</p>
+  <div v-if="lines.length || result.request_error_count != null" class="space-y-2">
+    <BenchmarkRequestErrors :result="result" />
+    <div v-if="lines.length" class="space-y-1 rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-800 dark:bg-amber-900/20 dark:text-amber-200" data-testid="benchmark-error-summary">
+      <p class="font-medium">{{ t('modelBenchmark.errorSummaryTitle') }}</p>
+      <p v-for="(line, index) in lines" :key="index">{{ line }}</p>
+      <p v-if="result.status === 'failed'">{{ t('modelBenchmark.errorScoreUnavailable') }}</p>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { BenchmarkRun } from '@/api/admin/model-benchmarks'
+import type { BenchmarkRequestErrors as RequestErrors, BenchmarkRun } from '@/api/admin/model-benchmarks'
+import BenchmarkRequestErrors from './BenchmarkRequestErrors.vue'
 
 const props = defineProps<{
-  result: Pick<BenchmarkRun, 'status'> & Partial<Pick<BenchmarkRun, 'api_errors' | 'api_error_details' | 'grading_errors' | 'incomplete_responses'>>
+  result: RequestErrors & Pick<BenchmarkRun, 'status'> & Partial<Pick<BenchmarkRun, 'api_errors' | 'api_error_details' | 'grading_errors' | 'incomplete_responses'>>
 }>()
 const { t } = useI18n()
 const count = (value: number | undefined) => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 100 ? value : 0

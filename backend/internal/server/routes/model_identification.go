@@ -6,6 +6,7 @@ import (
 )
 
 func registerModelIdentificationRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	admin.GET("/model-identification/groups", h.ModelIdentification.AdminList)
 	admin.GET("/model-identification/source", h.ModelIdentification.Source)
 	admin.PUT("/model-identification/source", h.ModelIdentification.SaveSource)
 	plans := admin.Group("/model-identification/plans")

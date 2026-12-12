@@ -1,12 +1,13 @@
 import json
 from datetime import timedelta
+from http.client import HTTPMessage
 from http.server import ThreadingHTTPServer
 import threading
 import urllib.request
 
 from displays import Displays
 from engine import Engine
-from server import make_handler
+from server import make_handler, result_group_ids
 from store import Problem, mask_result_url
 from test_worker import Fixture, FakeGrader
 
@@ -130,6 +131,8 @@ class ResultVisibilityTests(Fixture):
         self.store.finish(scheduled["id"], "failed")
         manual = self.store.rerun(scheduled["id"])
         self.store.finish(manual["id"], "failed")
+        self.assertEqual(self.store.user_results(group_ids=[])["items"], [])
+        self.assertEqual(self.store.user_results(group_ids=[7])["items"][0]["id"], manual["id"])
         for viewer in (None, 2):
             page = self.store.user_results(viewer)
             self.assertEqual([item["id"] for item in page["items"]], [manual["id"]])
@@ -138,6 +141,100 @@ class ResultVisibilityTests(Fixture):
             self.assertEqual(result["test_source"], "admin")
             self.assertNotIn("base_url", result)
             self.assertNotIn("local.example", json.dumps(page))
+
+        # A local group retest is still a site test. User submissions keep
+        # their own failures and diagnostics in both history and shared results.
+        user = self.insert_results(1)[0]
+        with self.store.transaction() as db:
+            db.execute("UPDATE runs SET status='failed' WHERE id=?", (user,))
+        page = self.store.user_results(1, hide_local_errors=True)
+        self.assertEqual([item["id"] for item in page["items"]], [user])
+        self.assertEqual(self.store.detail(user, 1)["status"], "failed")
+        self.assertEqual(self.store.list_runs(owner_user_id=1)["total"], 1)
+        retry = self.store.rerun(manual["id"])
+        self.store.append(retry["id"], {"index": 1, "category": "math", "passed": False, "status": "failed", "attempts": 2})
+        self.store.finish(retry["id"], "completed")
+        page = self.store.user_results(1, hide_local_errors=True)
+        result = next(item["results"][0] for item in page["items"] if item["id"] == retry["id"])
+        self.assertEqual(result["pass_rate"], 0)
+        self.assertNotIn("request_error_count", result)
+        self.assertEqual(self.store.detail(retry["id"])["request_error_count"], 1)
+
+    def test_local_failures_are_filtered_before_paging_and_recovered_scores_stay_visible(self):
+        plan = self.store.create_schedule({"name": "Daily", "base_url": "https://local.example/v1", "api_key": "secret",
+            "model": "public-model", "cron_expression": "* * * * *", "public_results": True})
+        self.displays.save({"name": "Local", "source_type": "local", "schedule_id": plan["id"]})
+        visible = self.insert_results(25, plan["id"])
+        failed = self.insert_results(30, plan["id"])
+        with self.store.transaction() as db:
+            db.executemany("UPDATE runs SET status=?,finished_at=? WHERE id=?",
+                [("failed" if i % 2 else "interrupted", (self.date + timedelta(minutes=1)).isoformat(), key)
+                 for i, key in enumerate(failed)])
+            db.execute("UPDATE runs SET results=? WHERE id=?", (json.dumps([{
+                "index": 1, "category": "math", "passed": False, "status": "failed", "attempts": 2
+            }]), visible[0]))
+        def records(page):
+            return [r for source in page["items"] for task in source["items"] for r in task["results"]]
+        first = self.displays.showcase(hide_local_errors=True)
+        second = self.displays.showcase(first["next_cursor"], hide_local_errors=True)
+        self.assertEqual([r["id"] for r in records(first)], visible[:24])
+        self.assertEqual([r["id"] for r in records(second)], visible[24:])
+        self.assertIsNone(second["next_cursor"])
+        recovered = records(first)[0]
+        self.assertEqual(recovered["pass_rate"], 0)
+        self.assertNotIn("request_error_count", recovered)
+        self.assertNotIn("request_error_details", recovered)
+        self.assertEqual(self.store.detail(visible[0])["request_error_count"], 1)
+        self.assertEqual([r["id"] for r in records(self.displays.showcase())], failed[:24])
+
+    def test_deleted_group_filtered_before_paging_without_merging_same_name_or_erasing_history(self):
+        plan = self.store.create_schedule({"name": "Daily", "base_url": "https://local.example/v1", "api_key": "secret",
+            "model": "public-model", "group_id": 8, "group_name": "Premium", "cron_expression": "* * * * *", "public_results": True})
+        self.displays.save({"name": "Daily", "source_type": "local", "schedule_id": plan["id"]})
+        # A schedule can have snapshots for multiple group IDs with identical names.
+        # Put more than a page of obsolete results ahead of the visible ones.
+        visible = self.insert_results(26, plan["id"])
+        deleted = self.insert_results(30, plan["id"])
+        with self.store.transaction() as db:
+            db.executemany("UPDATE runs SET group_id=8,group_name='Premium' WHERE id=?", [(key,) for key in visible])
+            db.executemany("UPDATE runs SET group_id=7,group_name='Premium',finished_at=? WHERE id=?",
+                [((self.date + timedelta(minutes=1)).isoformat(), key) for key in deleted])
+        first = self.displays.showcase(group_ids=[8])
+        second = self.displays.showcase(first["next_cursor"], group_ids=[8])
+        def ids(page):
+            return [r["id"] for source in page["items"] for task in source["items"] for r in task["results"]]
+        self.assertEqual(ids(first), visible[:24])
+        self.assertEqual(ids(second), visible[24:])
+        self.assertIsNone(second["next_cursor"])
+        feed = self.store.public_results(group_ids=[8])["items"]
+        self.assertEqual(len(feed), 20)
+        self.assertTrue(all(r["group_id"] == 8 for r in feed))
+        self.assertEqual(self.displays.showcase(group_ids=[])["items"], [])
+        self.assertEqual(self.store.public_results(group_ids=[])["items"], [])
+        self.assertEqual(self.store.detail(deleted[0])["group_id"], 7)
+        # The current target can disappear while a previous group still exists.
+        self.assertEqual(ids(self.displays.showcase(group_ids=[7])), deleted[:24])
+
+    def test_malformed_group_filter_is_rejected(self):
+        for value in ("null", "false", "[true]", '["7"]', "[0]", "[-1]", "invalid"):
+            with self.subTest(value=value), self.assertRaises(Problem):
+                headers = HTTPMessage()
+                headers.add_header("X-Sub2API-Benchmark-Group-IDs", "[7]")
+                headers.add_header("X-Sub2API-Benchmark-Group-IDs", value)
+                result_group_ids(headers)
+
+    def test_group_ids_in_later_header_lines_are_visible(self):
+        headers = HTTPMessage()
+        groups = list(range(100000, 110000))
+        for start in range(0, len(groups), 2048):
+            headers.add_header("X-Sub2API-Benchmark-Group-IDs", json.dumps(groups[start:start + 2048]))
+        ids = result_group_ids(headers)
+        self.assertEqual(ids, groups)
+        plan = self.store.create_schedule({"name": "Daily", "base_url": "https://local.example/v1", "api_key": "secret",
+            "model": "public-model", "group_id": groups[-1], "group_name": "Last", "cron_expression": "* * * * *", "public_results": True})
+        run = self.store.run_schedule(plan["id"])
+        self.store.finish(run["id"], "failed")
+        self.assertEqual(self.store.public_results(group_ids=ids)["items"][0]["id"], run["id"])
 
     def test_site_pages_mask_legacy_urls_and_recheck_visibility(self):
         plan = self.store.create_schedule({"name": "Featured", "base_url": "https://test.one/v1", "api_key": "secret",
@@ -194,7 +291,8 @@ class ResultVisibilityTests(Fixture):
         remote = self.displays.save({"name": "Remote", "source_type": "remote", "remote_url": "https://source.example/results"})
         old = next(item for item in self.store.public_results()["items"] if item["schedule_id"] == legacy["id"])
         old.update(base_url="https://hidden.example:8443/secret-path", url_masked=False)
-        cached = [{"id": "old-remote", "name": "Remote task", "model": old["model"], "effort": old["effort"], "results": [old]}]
+        external = {**old, "id": "external-group", "group_id": 7, "group_name": "External group"}
+        cached = [{"id": "old-remote", "name": "Remote task", "model": old["model"], "effort": old["effort"], "results": [old, external]}]
         with self.store.transaction() as db:
             db.execute("UPDATE displays SET cache=? WHERE id=?", (json.dumps(cached), remote["id"]))
         engine = Engine(self.store, None, FakeGrader())
@@ -202,6 +300,13 @@ class ResultVisibilityTests(Fixture):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            for prefix in ("", "/sites/" + "a" * 32):
+                req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{prefix}/showcase?hide_local_errors=1",
+                    headers={"Authorization": "Bearer fixture-token"})
+                with urllib.request.urlopen(req) as response:
+                    sources = json.load(response)["items"]
+                self.assertEqual([source["source_type"] for source in sources if source["items"]], ["remote"])
+                self.assertIn("External group", json.dumps(sources))
             for path in ("/public-results", "/showcase"):
                 req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{path}", headers={"Authorization": "Bearer fixture-token"})
                 with urllib.request.urlopen(req) as response:
@@ -210,10 +315,19 @@ class ResultVisibilityTests(Fixture):
                     self.assertNotIn(hidden, body)
                 page = json.loads(body)
                 results = page["items"] if path == "/public-results" else [r for source in page["items"] for group in source["items"] for r in group["results"]]
-                group_result = next(r for r in results if r.get("group_id") == 7)
+                group_result = next(r for r in results if r.get("group_id") and r["id"] != external["id"])
+                self.assertEqual(group_result["group_id"], 7)
                 self.assertNotIn("base_url", group_result)
                 self.assertEqual(group_result["group_name"], "Premium")
                 self.assertTrue(all(r.get("url_masked") for r in results if not r.get("group_id")))
+                req.add_header("X-Sub2API-Benchmark-Group-IDs", "[]")
+                with urllib.request.urlopen(req) as response:
+                    filtered = json.load(response)["items"]
+                self.assertNotIn("Premium", json.dumps(filtered))
+                self.assertNotIn("Group test", json.dumps(filtered))
+                self.assertIn("Legacy", json.dumps(filtered))
+                if path == "/showcase":
+                    self.assertIn("External group", json.dumps(filtered))
         finally:
             server.shutdown()
             server.server_close()

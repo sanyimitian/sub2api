@@ -4,6 +4,19 @@ import re
 API_ERROR_CODES = ('http_error', 'request_error', 'response_error', 'cancelled', 'unknown')
 
 
+def request_errors(result):
+    """Include recovered failures, keeping final question outcomes separate."""
+    retries = result.get('retry_errors')
+    if retries is None:
+        # Older workers saved attempts but no error codes for earlier calls.
+        attempts = result.get('attempts', 1)
+        retries = [{'status': 'api_error'}] * (attempts - 1) if type(attempts) is int and 1 <= attempts <= 4 else []
+    if (result.get('status') == 'api_error' and result.get('api_error_code') != 'cancelled'
+            and result.get('message') != '测试已停止'):
+        return [*retries, result]
+    return retries
+
+
 def summarize_api_errors(results):
     groups = {}
     for result in results:
@@ -40,14 +53,14 @@ def summarize_api_errors(results):
 
 
 def sanitize_api_error_details(value, api_errors):
-    if not isinstance(value, list) or len(value) > 100:
+    if not isinstance(value, list) or len(value) > api_errors:
         raise ValueError('Invalid API error details')
     output, seen, total = [], set(), 0
     for item in value:
         if not isinstance(item, dict) or item.get('code') not in API_ERROR_CODES:
             raise ValueError('Invalid API error code')
         code, count, status = item['code'], item.get('count'), item.get('http_status')
-        if type(count) is not int or not 1 <= count <= 100:
+        if type(count) is not int or not 1 <= count <= api_errors:
             raise ValueError('Invalid API error count')
         clean = {'code': code, 'count': count}
         if code == 'http_error':
