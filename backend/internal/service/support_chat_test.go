@@ -29,6 +29,73 @@ func supportTestService(t *testing.T) (*SupportService, sqlmock.Sqlmock) {
 		return &disk.UsageStat{Total: 20 << 30, Used: 10 << 30, Free: 10 << 30, UsedPercent: 50}, nil
 	}}, mock
 }
+
+type supportPresenceStub struct {
+	touched []int64
+	checked []int64
+	err     error
+}
+
+func (p *supportPresenceStub) Touch(_ context.Context, id int64) error {
+	p.touched = append(p.touched, id)
+	return p.err
+}
+
+func (p *supportPresenceStub) Online(_ context.Context, id int64) (bool, error) {
+	p.checked = append(p.checked, id)
+	return id == 7, p.err
+}
+
+func TestSupportRegularPollingDoesNotAccessPresence(t *testing.T) {
+	s, mock := supportTestService(t)
+	presence := &supportPresenceStub{}
+	s.presence = presence
+	for _, admin := range []bool{true, false} {
+		mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count", "latest"}).AddRow(1, 12))
+		n, err := s.Unread(context.Background(), 7, admin)
+		require.NoError(t, err)
+		require.Equal(t, SupportUnread{Count: 1, LatestID: 12}, n)
+	}
+	rows := sqlmock.NewRows([]string{"user_id", "email", "id", "sent", "preview", "image", "unread"}).
+		AddRow(7, "customer@example.com", 12, time.Now(), "hi", false, 2)
+	mock.ExpectQuery("SELECT c.user_id").WithArgs(0).WillReturnRows(rows)
+	page, err := s.Inbox(context.Background(), 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.Empty(t, presence.checked)
+	require.Empty(t, presence.touched)
+}
+
+func TestSupportPresenceOnlyForExistingConversation(t *testing.T) {
+	s, mock := supportTestService(t)
+	presence := &supportPresenceStub{}
+	s.presence = presence
+	ctx := context.Background()
+	check := func(id int64, exists bool) (*bool, error) {
+		mock.ExpectQuery("SELECT EXISTS.*support_conversations.*u.deleted_at IS NULL").WithArgs(id).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(exists))
+		return s.CustomerOnline(ctx, id)
+	}
+	_, err := check(9, false)
+	require.ErrorIs(t, err, ErrSupportNotFound)
+	require.Empty(t, presence.checked)
+	for _, id := range []int64{7, 8} {
+		online, err := check(id, true)
+		require.NoError(t, err)
+		require.NotNil(t, online)
+		require.Equal(t, id == 7, *online)
+	}
+	require.Equal(t, []int64{7, 8}, presence.checked)
+	require.Empty(t, presence.touched)
+
+	presence.err = errors.New("cache down")
+	online, err := check(7, true)
+	require.NoError(t, err)
+	require.Nil(t, online)
+	s.TouchPresence(ctx, 7)
+	require.Equal(t, []int64{7}, presence.touched)
+}
+
 func supportTestPNG(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -300,7 +367,7 @@ func TestSupportHistoryPaginationAndReadCursor(t *testing.T) {
 		rows.AddRow(i, false, "hello", false, "", time.Now())
 	}
 	mock.ExpectQuery("SELECT m.id.*ORDER BY m.id DESC LIMIT 51").WithArgs(int64(7), int64(0), int64(0)).WillReturnRows(rows)
-	p, err := s.Messages(context.Background(), 7, 0, 0)
+	p, err := s.Messages(context.Background(), 7, 0, 0, false)
 	require.NoError(t, err)
 	require.True(t, p.HasMore)
 	require.Len(t, p.Items, 50)

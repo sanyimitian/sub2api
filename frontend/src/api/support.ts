@@ -1,16 +1,28 @@
 import { apiClient } from './client'
 
-export interface SupportMessage { id: number; from_admin: boolean; text: string; has_image: boolean; image_id: string; created_at: string }
+export interface SupportMessage {
+  id: number
+  from_admin: boolean
+  admin_sender?: { id: number; email?: string }
+  text: string
+  has_image: boolean
+  image_id: string
+  created_at: string
+}
 export interface SupportConversation { user_id: number; email: string; last_message_id: number; last_message_at: string; preview: string; has_image: boolean; unread: number }
 export interface SupportPage { items: SupportMessage[]; has_more: boolean }
 export interface SupportInbox { items: SupportConversation[]; has_more: boolean }
 export interface SupportUnread { count: number; latest_id: number }
 export interface SupportDraft { text: string; file?: File; retry?: { id: string; text: string; file?: File } }
+export const SUPPORT_PRESENCE_INTERVAL_MS = 2 * 60 * 1000
 const root = (admin: boolean) => admin ? '/admin/support' : '/support'
 const thread = (admin: boolean, user: number) => admin ? `${root(true)}/conversations/${user}` : root(false)
 
 export const supportAPI = {
-  unread: async (admin: boolean, signal?: AbortSignal) => (await apiClient.get<SupportUnread>(`${root(admin)}/unread`, { signal })).data,
+  unread: async (admin: boolean, signal?: AbortSignal, heartbeat = false) => (await apiClient.get<SupportUnread>(`${root(admin)}/unread`, {
+    signal, params: !admin && heartbeat ? { heartbeat: 1 } : undefined,
+  })).data,
+  presence: async (user: number, signal?: AbortSignal) => (await apiClient.get<{ online: boolean | null }>(`${thread(true, user)}/presence`, { signal })).data,
   inbox: async (offset = 0, signal?: AbortSignal) => (await apiClient.get<SupportInbox>('/admin/support/conversations', { params: { offset }, signal })).data,
   messages: async (admin: boolean, user: number, params: { before?: number; after?: number } = {}, signal?: AbortSignal) => (await apiClient.get<SupportPage>(`${thread(admin, user)}/messages`, { params, signal })).data,
   read: async (admin: boolean, user: number, through: number, signal?: AbortSignal) => apiClient.post(`${thread(admin, user)}/read`, { through }, { signal }),

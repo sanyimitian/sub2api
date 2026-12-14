@@ -43,13 +43,19 @@ var (
 	ErrSupportConflict = infraerrors.New(409, "SUPPORT_REQUEST_CONFLICT", "消息编号已使用，请重新发送")
 )
 
+type SupportAdminSender struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email,omitempty"`
+}
+
 type SupportMessage struct {
-	ID        int64     `json:"id"`
-	FromAdmin bool      `json:"from_admin"`
-	Text      string    `json:"text"`
-	HasImage  bool      `json:"has_image"`
-	ImageID   string    `json:"image_id"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          int64               `json:"id"`
+	FromAdmin   bool                `json:"from_admin"`
+	AdminSender *SupportAdminSender `json:"admin_sender,omitempty"`
+	Text        string              `json:"text"`
+	HasImage    bool                `json:"has_image"`
+	ImageID     string              `json:"image_id"`
+	CreatedAt   time.Time           `json:"created_at"`
 }
 type SupportConversation struct {
 	UserID        int64     `json:"user_id"`
@@ -77,17 +83,23 @@ type SupportImage struct {
 	ContentType string
 }
 
+type SupportPresenceCache interface {
+	Touch(ctx context.Context, userID int64) error
+	Online(ctx context.Context, userID int64) (bool, error)
+}
+
 type SupportService struct {
 	db        *sql.DB
+	presence  SupportPresenceCache
 	dir       string
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
 	diskUsage func(context.Context, string) (*disk.UsageStat, error)
 }
 
-func NewSupportService(db *sql.DB, cfg *config.Config) *SupportService {
+func NewSupportService(db *sql.DB, cfg *config.Config, presence SupportPresenceCache) *SupportService {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &SupportService{db: db, dir: filepath.Join(cfg.Pricing.DataDir, "support"), cancel: cancel, diskUsage: disk.UsageWithContext}
+	s := &SupportService{db: db, presence: presence, dir: filepath.Join(cfg.Pricing.DataDir, "support"), cancel: cancel, diskUsage: disk.UsageWithContext}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -135,26 +147,39 @@ const supportMessageColumns = `m.id,m.from_admin,m.text,m.has_image,COALESCE(CAS
 
 type supportScanner interface{ Scan(...any) error }
 
-func scanSupportMessage(row supportScanner) (SupportMessage, error) {
+func scanSupportMessage(row supportScanner, includeSender bool) (SupportMessage, error) {
 	var m SupportMessage
-	err := row.Scan(&m.ID, &m.FromAdmin, &m.Text, &m.HasImage, &m.ImageID, &m.CreatedAt)
+	fields := []any{&m.ID, &m.FromAdmin, &m.Text, &m.HasImage, &m.ImageID, &m.CreatedAt}
+	var sender SupportAdminSender
+	if includeSender {
+		fields = append(fields, &sender.ID, &sender.Email)
+	}
+	err := row.Scan(fields...)
+	if includeSender && m.FromAdmin && sender.ID > 0 {
+		m.AdminSender = &sender
+	}
 	return m, err
 }
 
-// The caller chooses owner from authentication (user) or an admin-only route.
-func (s *SupportService) Messages(ctx context.Context, owner, before, after int64) (SupportPage, error) {
+// The route determines the viewer. Customer queries never select sender identities.
+func (s *SupportService) Messages(ctx context.Context, owner, before, after int64, admin bool) (SupportPage, error) {
 	order := "DESC"
 	if after > 0 {
 		order = "ASC"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+supportMessageColumns+` FROM support_messages m LEFT JOIN support_images a ON a.id=m.image_id WHERE m.user_id=$1 AND ($2::bigint=0 OR m.id<$2) AND ($3::bigint=0 OR m.id>$3) ORDER BY m.id `+order+` LIMIT 51`, owner, before, after)
+	columns, senderJoin := supportMessageColumns, ""
+	if admin {
+		columns += `,COALESCE(m.sender_id,0),COALESCE(sender.email,'')`
+		senderJoin = ` LEFT JOIN users sender ON m.from_admin AND sender.id=m.sender_id AND sender.deleted_at IS NULL`
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM support_messages m LEFT JOIN support_images a ON a.id=m.image_id`+senderJoin+` WHERE m.user_id=$1 AND ($2::bigint=0 OR m.id<$2) AND ($3::bigint=0 OR m.id>$3) ORDER BY m.id `+order+` LIMIT 51`, owner, before, after)
 	page := SupportPage{Items: []SupportMessage{}}
 	if err != nil {
 		return page, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		m, e := scanSupportMessage(rows)
+		m, e := scanSupportMessage(rows, admin)
 		if e != nil {
 			return page, e
 		}
@@ -198,6 +223,38 @@ func (s *SupportService) Inbox(ctx context.Context, offset int) (SupportInbox, e
 	}
 	return p, nil
 }
+
+// Visible customer tabs piggyback a heartbeat on an existing unread poll.
+func (s *SupportService) TouchPresence(ctx context.Context, owner int64) {
+	if s.presence == nil || owner <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	_ = s.presence.Touch(ctx, owner)
+}
+
+// CustomerOnline is only called for the conversation opened by an administrator.
+func (s *SupportService) CustomerOnline(ctx context.Context, owner int64) (*bool, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM support_conversations c JOIN users u ON u.id=c.user_id WHERE c.user_id=$1 AND u.deleted_at IS NULL)`, owner).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrSupportNotFound
+	}
+	if s.presence == nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	online, err := s.presence.Online(ctx, owner)
+	if err != nil {
+		return nil, nil // A failed lookup means unknown, not offline.
+	}
+	return &online, nil
+}
+
 func (s *SupportService) Unread(ctx context.Context, owner int64, admin bool) (SupportUnread, error) {
 	var n SupportUnread
 	query := `SELECT COUNT(*),COALESCE(MAX(m.id),0) FROM support_messages m JOIN support_conversations c ON c.user_id=m.user_id WHERE m.user_id=$1 AND m.from_admin AND m.id>c.user_read_id`
@@ -283,7 +340,7 @@ func (s *SupportService) Send(ctx context.Context, owner, sender int64, admin bo
 		if fingerprint != existingFingerprint {
 			return SupportMessage{}, ErrSupportConflict
 		}
-		return scanSupportMessage(tx.QueryRowContext(ctx, `SELECT `+supportMessageColumns+` FROM support_messages m LEFT JOIN support_images a ON a.id=m.image_id WHERE m.id=$1`, existingID))
+		return scanSupportMessage(tx.QueryRowContext(ctx, `SELECT `+supportMessageColumns+` FROM support_messages m LEFT JOIN support_images a ON a.id=m.image_id WHERE m.id=$1`, existingID), false)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return SupportMessage{}, err
@@ -383,7 +440,7 @@ func (s *SupportService) finishImage(ctx context.Context, owner, sender int64, a
 		if existingFingerprint != fingerprint {
 			return SupportMessage{}, ErrSupportConflict
 		}
-		return scanSupportMessage(tx.QueryRowContext(ctx, `SELECT `+supportMessageColumns+` FROM support_messages m LEFT JOIN support_images a ON a.id=m.image_id WHERE m.id=$1`, existingID))
+		return scanSupportMessage(tx.QueryRowContext(ctx, `SELECT `+supportMessageColumns+` FROM support_messages m LEFT JOIN support_images a ON a.id=m.image_id WHERE m.id=$1`, existingID), false)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return SupportMessage{}, err

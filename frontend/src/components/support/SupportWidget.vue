@@ -3,7 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
-import { supportAPI, supportError, type SupportConversation, type SupportDraft } from '@/api/support'
+import { SUPPORT_PRESENCE_INTERVAL_MS, supportAPI, supportError, type SupportConversation, type SupportDraft } from '@/api/support'
+import SupportPresence from './SupportPresence.vue'
 import SupportThread from './SupportThread.vue'
 
 const { t } = useI18n()
@@ -28,6 +29,7 @@ function saveDraft(user: number, draft: SupportDraft) {
 }
 let timer: ReturnType<typeof setTimeout> | undefined
 let latestNotified = 0
+let nextHeartbeat = 0
 let refreshing = false
 let unreadAgain = false
 let inboxAgain = false
@@ -110,8 +112,10 @@ async function refreshUnread() {
   if (refreshing) { unreadAgain = true; return }
   refreshing = true
   try {
-    const result = await supportAPI.unread(admin.value, controller.signal)
+    const heartbeat = !admin.value && Date.now() >= nextHeartbeat
+    const result = await supportAPI.unread(admin.value, controller.signal, heartbeat)
     if (controller.signal.aborted) return
+    if (heartbeat) nextHeartbeat = Date.now() + SUPPORT_PRESENCE_INTERVAL_MS
     if (result.count > 0 && (result.latest_id > latestNotified || result.count > unread.value)) {
       latestNotified = Math.max(latestNotified, result.latest_id)
       if (!opened.value || admin.value) app.showInfo(t('support.newMessages', { count: result.count }), 5000)
@@ -175,7 +179,11 @@ onBeforeUnmount(() => { controller.abort(); clearTimeout(timer); clearTimeout(av
           <button v-if="inboxMore" type="button" class="support-more" :disabled="inboxLoading" @click="loadInbox(true)">{{ t('support.more') }}</button>
         </aside>
         <main class="support-main" :class="{ 'mobile-hidden': admin && !selected }">
-          <div v-if="admin && selected" class="support-recipient"><button type="button" :aria-label="t('support.back')" @click="selected = undefined">←</button><span>{{ selected.email }}</span></div>
+          <div v-if="admin && selected" class="support-recipient">
+            <button type="button" :aria-label="t('support.back')" @click="selected = undefined">←</button>
+            <span :title="selected.email">{{ selected.email }}</span>
+            <SupportPresence v-if="opened" :key="selected.user_id" :user="selected.user_id" />
+          </div>
           <SupportThread v-if="!admin || selected" :key="`${admin}:${selected?.user_id || auth.user?.id}`" :admin="admin" :user="selected?.user_id || auth.user?.id || 0" :initial-draft="drafts.get(selected?.user_id || auth.user?.id || 0)" :active="opened" @draft="saveDraft" @changed="changed" />
           <p v-else class="support-pick">{{ t('support.pickConversation') }}</p>
         </main>

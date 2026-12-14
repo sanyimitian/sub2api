@@ -7,7 +7,10 @@ import { SupportImageError } from '@/utils/supportImage'
 const { api, prepare } = vi.hoisted(() => ({ api: { messages: vi.fn(), read: vi.fn(), send: vi.fn() }, prepare: vi.fn() }))
 vi.mock('@/api/support', async original => ({ ...await original<typeof import('@/api/support')>(), supportAPI: api }))
 vi.mock('@/utils/supportImage', async original => ({ ...await original<typeof import('@/utils/supportImage')>(), prepareSupportImage: prepare }))
-vi.mock('vue-i18n', async original => ({ ...await original<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', async original => ({
+  ...await original<typeof import('vue-i18n')>(),
+  useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => [key, ...Object.values(values || {})].join(' ') }),
+}))
 let wrapper: VueWrapper | undefined
 function message(id: number, extra: Partial<SupportMessage> = {}): SupportMessage { return { id, from_admin: false, text: `message ${id}`, has_image: false, image_id: '', created_at: '2026-12-06T10:00:00Z', ...extra } }
 function deferred<T>() { let resolve!: (v: T) => void; return { promise: new Promise<T>(done => { resolve = done }), resolve: (value: T) => resolve(value) } }
@@ -22,6 +25,44 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('support conversation', () => {
+  it('only labels admin replies and keeps each author with the correct message', async () => {
+    api.messages.mockResolvedValueOnce({ items: [
+      message(2),
+      message(3, { from_admin: true, admin_sender: { id: 8, email: 'alex@example.com' } }),
+      message(4, { from_admin: true, text: '', has_image: true, image_id: 'photo', admin_sender: { id: 9, email: 'lin@example.com' } }),
+    ], has_more: true })
+    const view = await open(true)
+    const articles = view.findAll('article')
+    expect(articles[0].find('.support-reply-author').exists()).toBe(false)
+    expect(articles[1].get('.support-reply-author').text()).toContain('alex@example.com')
+    expect(articles[2].get('.support-reply-author').text()).toContain('lin@example.com')
+    expect(articles[1].get('.support-bubble').text()).toBe('message 3')
+
+    api.messages.mockResolvedValueOnce({ items: [message(1, { from_admin: true, admin_sender: { id: 6 } })], has_more: false })
+    await view.get('.support-older').trigger('click'); await flushPromises()
+    expect(view.get('.support-reply-author').text()).toContain('support.adminById 6')
+    api.messages.mockResolvedValueOnce({ items: [message(5, { from_admin: true })], has_more: false })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(view.findAll('.support-reply-author').at(-1)?.text()).toContain('support.unknownAdmin')
+  })
+  it('shows the signed-in author immediately after an admin sends a reply', async () => {
+    const view = await open(true)
+    api.send.mockResolvedValueOnce(message(1, { from_admin: true, admin_sender: { id: 9, email: 'lin@example.com' } }))
+    await view.get('textarea').setValue('message 1')
+    await view.get('form').trigger('submit'); await flushPromises()
+    expect(view.get('.support-reply-author').text()).toContain('lin@example.com')
+  })
+  it('never renders a reply author on the customer side, even if supplied', async () => {
+    api.messages.mockResolvedValueOnce({ items: [
+      message(1, { from_admin: true, admin_sender: { id: 99, email: 'internal@example.com' } }),
+      message(2, { from_admin: true, has_image: true, admin_sender: { id: 44 } }),
+    ], has_more: false })
+    const view = await open()
+    expect(view.find('.support-reply-author').exists()).toBe(false)
+    expect(view.html()).not.toContain('internal@example.com')
+    expect(view.get('.support-message-text').text()).toBe('message 1')
+    expect(view.findAll('time')).toHaveLength(2)
+  })
   it('粘贴不合格图片时保留原附件和文字草稿', async () => {
     const view = await open()
     const original = new File(['original'], '原图.png', { type: 'image/png' })

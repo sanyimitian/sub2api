@@ -31,6 +31,11 @@ let newestFetched = 0
 let retry = props.initialDraft?.retry
 let acknowledging = false
 const canSend = computed(() => ready.value && !sending.value && !preparing.value && (!!draft.value.trim() || !!file.value) && [...draft.value].length <= 4000)
+function replyAuthor(message: SupportMessage) {
+  const sender = message.admin_sender
+  if (!sender) return t('support.unknownAdmin')
+  return sender.email || t('support.adminById', { id: sender.id })
+}
 function visible() { return !controller.signal.aborted && props.active && document.visibilityState !== 'hidden' }
 function nearBottom() { const e = scroller.value; return !e || e.scrollHeight - e.scrollTop - e.clientHeight < 100 }
 async function bottom() { await nextTick(); const e = scroller.value; if (e) e.scrollTop = e.scrollHeight }
@@ -146,7 +151,12 @@ onBeforeUnmount(() => {
           <SupportImage v-if="message.image_id" :key="message.image_id" :id="message.image_id" :admin="admin" />
           <p v-else-if="message.has_image" class="support-expired">{{ t('support.expired') }}</p>
         </div>
-        <time :datetime="message.created_at">{{ new Date(message.created_at).toLocaleString() }}</time>
+        <div class="support-message-meta">
+          <span v-if="admin && message.from_admin" class="support-reply-author">
+            {{ t('support.repliedBy', { name: replyAuthor(message) }) }}
+          </span>
+          <time :datetime="message.created_at">{{ new Date(message.created_at).toLocaleString() }}</time>
+        </div>
       </article>
     </div>
     <div v-if="error || historyError" class="support-error" role="alert">{{ error || historyError }} <button v-if="!ready" type="button" class="underline" @click="refresh">{{ t('support.retry') }}</button></div>
@@ -173,7 +183,9 @@ onBeforeUnmount(() => {
 .support-bubble { max-width:90%; padding:11px 14px; border-radius:14px 14px 14px 3px; background:var(--support-card,#ffffff); border:1px solid var(--support-line,#dfeaf4); }
 .mine .support-bubble { background:var(--support-accent,#b9dcf8); color:var(--support-accent-ink,#285777); border-color:var(--support-accent,#b9dcf8); border-radius:14px 14px 3px 14px; }
 .support-message-text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.65; }
-.support-message time { font-size:10px; color:var(--support-muted,#63768a); margin-top:5px; }
+.support-message-meta { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; max-width:100%; margin-top:5px; font-size:10px; color:var(--support-muted,#63768a); }
+.mine .support-message-meta { justify-content:flex-end; text-align:right; }
+.support-reply-author { overflow-wrap:anywhere; font-size:11px; font-weight:500; color:var(--support-accent-link,#32698f); }
 .support-expired { opacity:.65; font-size:12px; }
 .support-error { font-size:12px; padding:8px 12px; color:#dc2626; background:#fef2f2; }
 .support-compose { padding:10px 14px 14px; border-top:1px solid var(--support-line,#dfeaf4); }

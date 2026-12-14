@@ -81,11 +81,12 @@ func (h *SupportHandler) Messages(admin bool) gin.HandlerFunc {
 			response.BadRequest(c, "不能同时指定前后游标")
 			return
 		}
-		p, err := h.store.Messages(c.Request.Context(), owner, before, after)
+		p, err := h.store.Messages(c.Request.Context(), owner, before, after, admin)
 		if err != nil {
 			response.ErrorFrom(c, err)
 			return
 		}
+		c.Header("Cache-Control", "private, no-store")
 		response.Success(c, p)
 	}
 }
@@ -108,6 +109,21 @@ func (h *SupportHandler) Inbox(c *gin.Context) {
 	}
 	response.Success(c, p)
 }
+
+func (h *SupportHandler) Presence(c *gin.Context) {
+	owner, _, ok := supportUser(c, true)
+	if !ok {
+		return
+	}
+	online, err := h.store.CustomerOnline(c.Request.Context(), owner)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	response.Success(c, gin.H{"online": online})
+}
+
 func (h *SupportHandler) Unread(admin bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		owner, _, ok := supportUser(c, false)
@@ -119,6 +135,10 @@ func (h *SupportHandler) Unread(admin bool) gin.HandlerFunc {
 			response.ErrorFrom(c, err)
 			return
 		}
+		if !admin && c.Query("heartbeat") == "1" {
+			h.store.TouchPresence(c.Request.Context(), owner)
+		}
+		c.Header("Cache-Control", "private, no-store")
 		response.Success(c, n)
 	}
 }
@@ -282,6 +302,11 @@ func (h *SupportHandler) Send(admin, imageUpload bool) gin.HandlerFunc {
 			response.ErrorFrom(c, err)
 			return
 		}
+		// Send validates the authenticated sender on retries as well as new messages.
+		if admin && m.FromAdmin {
+			m.AdminSender = &service.SupportAdminSender{ID: sender, Email: c.GetString(middleware.ContextKeyAuthEmail)}
+		}
+		c.Header("Cache-Control", "private, no-store")
 		response.Success(c, m)
 	}
 }

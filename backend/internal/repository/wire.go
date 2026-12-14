@@ -125,6 +125,7 @@ var ProviderSet = wire.NewSet(
 	ProvideSessionLimitCache,
 	NewRPMCache,
 	NewUserRPMCache,
+	NewSupportPresenceCache,
 	NewUserMsgQueueCache,
 	NewDashboardCache,
 	NewEmailCache,

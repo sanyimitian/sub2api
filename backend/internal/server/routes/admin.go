@@ -38,6 +38,7 @@ func RegisterAdminRoutes(
 		support.GET("/unread", h.Support.Unread(true))
 		support.GET("/images/:id", h.Support.Image(true))
 		support.GET("/conversations/:user/messages", h.Support.Messages(true))
+		support.GET("/conversations/:user/presence", h.Support.Presence)
 		support.POST("/conversations/:user/messages", h.Support.Send(true, false))
 		support.POST("/conversations/:user/images", h.Support.Send(true, true))
 		support.POST("/conversations/:user/read", h.Support.Read(true))
