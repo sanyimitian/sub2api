@@ -5,6 +5,10 @@ const mocks = vi.hoisted(() => ({
   mount: vi.fn(),
   initI18n: vi.fn(),
   fetchPublicSettings: vi.fn(),
+  startGate: vi.fn(() => ({ dispose: vi.fn() })),
+  loadHomeView: vi.fn(async () => ({})),
+  preloadHomeLocale: vi.fn(async () => ({})),
+  resolve: vi.fn(() => ({ name: 'Home' })),
 }))
 vi.mock('vue', async importOriginal => ({
   ...await importOriginal<typeof import('vue')>(),
@@ -12,8 +16,14 @@ vi.mock('vue', async importOriginal => ({
 }))
 vi.mock('@/App.vue', () => ({ default: {} }))
 vi.mock('@/components/common/SiteRegionGate.vue', () => ({ default: {} }))
-vi.mock('@/router', () => ({ default: { isReady: async () => {} } }))
-vi.mock('@/i18n', () => ({ default: {}, initI18n: mocks.initI18n }))
+vi.mock('@/composables/siteRegionGate', () => ({ startSiteRegionGate: mocks.startGate }))
+vi.mock('@/router', () => ({
+  default: { isReady: async () => {}, resolve: mocks.resolve },
+  loadHomeView: mocks.loadHomeView,
+}))
+vi.mock('@/i18n', () => ({
+  default: {}, initI18n: mocks.initI18n, preloadHomeLocale: mocks.preloadHomeLocale,
+}))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     initFromInjectedConfig: vi.fn(),
@@ -38,10 +48,26 @@ describe('启动时的默认语言', () => {
       : Promise.resolve({ default_language: 'zh' }))
     await import('@/main')
     expect(mocks.fetchPublicSettings).toHaveBeenCalledWith(true)
+    expect(mocks.startGate).toHaveBeenCalledOnce()
+    expect(mocks.loadHomeView).toHaveBeenCalledOnce()
+    expect(mocks.preloadHomeLocale).toHaveBeenCalledWith('zh')
+    expect(mocks.initI18n).not.toHaveBeenCalled()
     expect(mocks.mount).not.toHaveBeenCalled()
     resolve({ default_language: 'en' })
     await flushPromises()
-    expect(mocks.initI18n).toHaveBeenCalledWith('en')
+    expect(mocks.initI18n).toHaveBeenCalledWith('en', true)
+    expect(mocks.mount).toHaveBeenCalledWith('#app')
+  })
+
+  it('直接访问其他页面时不预取首页资源', async () => {
+    mocks.resolve.mockReturnValueOnce({ name: 'Login' })
+    mocks.fetchPublicSettings.mockResolvedValueOnce({ default_language: 'zh' })
+    await import('@/main')
+    await flushPromises()
+    expect(mocks.startGate).not.toHaveBeenCalled()
+    expect(mocks.loadHomeView).not.toHaveBeenCalled()
+    expect(mocks.preloadHomeLocale).not.toHaveBeenCalled()
+    expect(mocks.initI18n).toHaveBeenCalledWith('zh', false)
     expect(mocks.mount).toHaveBeenCalledWith('#app')
   })
 })

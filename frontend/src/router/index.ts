@@ -14,6 +14,9 @@ import { getSetupStatus } from '@/api/setup'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
 import { applyRouteSEO } from './seo'
 import { resolveRouteDocumentTitle } from './title'
+import { getLocale, loadLocaleMessages } from '@/i18n'
+
+export const loadHomeView = () => import('@/views/SynapseHomeView.vue')
 
 /**
  * Route definitions with lazy loading
@@ -55,7 +58,7 @@ const routes: RouteRecordRaw[] = [
     path: '/',
     name: 'Home',
     alias: '/home',
-    component: () => import('@/views/SynapseHomeView.vue'),
+    component: loadHomeView,
     meta: {
       requiresAuth: false,
       title: 'Home',
@@ -916,6 +919,8 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   // Set page title
+  // 从首页进入其他路由时，标题和页面渲染前先补齐其余语言包。
+  if (to.name !== 'Home') await loadLocaleMessages(getLocale())
   const appStore = useAppStore()
   const adminSettingsStore = useAdminSettingsStore()
   const customMenuItems = [

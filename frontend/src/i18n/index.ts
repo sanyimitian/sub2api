@@ -12,6 +12,11 @@ const localeLoaders: Record<LocaleCode, () => Promise<{ default: LocaleMessages 
   zh: () => import('./locales/zh')
 }
 
+const homeLocaleLoaders = {
+  en: () => import('./locales/en/home'),
+  zh: () => import('./locales/zh/home')
+}
+
 function isLocaleCode(value: string): value is LocaleCode {
   return value === 'en' || value === 'zh'
 }
@@ -35,22 +40,24 @@ export const i18n = createI18n({
   warnHtmlMessage: false
 })
 
-const loadedLocales = new Set<LocaleCode>()
+const fullLocales = new Set<LocaleCode>()
 
-export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
-  if (loadedLocales.has(locale)) {
-    return
-  }
-
-  const loader = localeLoaders[locale]
-  const module = await loader()
-  i18n.global.setLocaleMessage(locale, module.default)
-  loadedLocales.add(locale)
+// 预取只下载模块，实际语言仍由最新设置和浏览器偏好决定。
+export function preloadHomeLocale(defaultLanguage?: string) {
+  return homeLocaleLoaders[getDefaultLocale(defaultLanguage)]()
 }
 
-export async function initI18n(defaultLanguage?: string): Promise<void> {
+export async function loadLocaleMessages(locale: LocaleCode, homeOnly = false): Promise<void> {
+  if (fullLocales.has(locale)) return
+  const loader = homeOnly ? homeLocaleLoaders[locale] : localeLoaders[locale]
+  const module = await loader()
+  i18n.global.setLocaleMessage(locale, module.default)
+  if (!homeOnly) fullLocales.add(locale)
+}
+
+export async function initI18n(defaultLanguage?: string, homeOnly = false): Promise<void> {
   const current = getDefaultLocale(defaultLanguage)
-  await loadLocaleMessages(current)
+  await loadLocaleMessages(current, homeOnly)
   i18n.global.locale.value = current
   // 成功取得站点默认值后再记住，避免请求失败时把临时中文写成用户偏好。
   if (defaultLanguage && isLocaleCode(defaultLanguage)) {

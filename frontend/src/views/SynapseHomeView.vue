@@ -43,7 +43,13 @@
       </section>
 
       <section id="metrics" class="synapse-metrics">
-        <video :src="videoMetrics" class="synapse-video" autoplay muted loop playsinline preload="metadata" aria-hidden="true" tabindex="-1" />
+        <video
+          ref="metricsVideoRef"
+          :src="loadMetricsVideo ? videoMetrics : undefined"
+          :poster="metricsPoster"
+          class="synapse-video"
+          autoplay muted loop playsinline preload="metadata" aria-hidden="true" tabindex="-1"
+        />
         <div class="synapse-metrics-shade" aria-hidden="true" />
         <div class="synapse-metrics-content">
           <p class="synapse-section-label">Supported AI Platforms</p>
@@ -73,6 +79,7 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
 import Icon from '@/components/icons/Icon.vue'
+import metricsPoster from '@/assets/synapse-metrics-poster.webp'
 import type { GroupPlatform } from '@/types'
 
 const videoHero = 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260622_083515_290e5a10-0b95-41af-a5e2-32b6389baa4d.mp4'
@@ -101,6 +108,9 @@ const docUrl = computed(() =>
 const heroRef = ref<HTMLElement | null>(null)
 const heroVideoRef = ref<HTMLVideoElement | null>(null)
 const heroFrameReady = ref(false)
+const metricsVideoRef = ref<HTMLVideoElement | null>(null)
+const loadMetricsVideo = ref(false)
+let metricsObserver: IntersectionObserver | undefined
 let lastX: number | null = null
 let targetTime = 0
 let seekPending = false
@@ -149,16 +159,29 @@ function onMouseMove(event: MouseEvent) {
 }
 
 onMounted(() => {
-  authStore.checkAuth()
   if (!appStore.publicSettingsLoaded) void appStore.fetchPublicSettings()
   const video = heroVideoRef.value
   video?.addEventListener('loadedmetadata', onVideoReady)
   video?.addEventListener('seeked', onVideoSeeked)
   if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) onVideoReady()
   window.addEventListener('mousemove', onMouseMove)
+
+  const metrics = metricsVideoRef.value
+  if (!metrics || typeof IntersectionObserver === 'undefined') {
+    loadMetricsVideo.value = true
+    return
+  }
+  // 第二屏紧贴视口下沿，排除仅边缘接触的情况；开始下滑就加载原视频。
+  metricsObserver = new IntersectionObserver((entries) => {
+    if (!entries.some(entry => entry.isIntersecting)) return
+    loadMetricsVideo.value = true
+    metricsObserver?.disconnect()
+  }, { rootMargin: '0px 0px -1px 0px' })
+  metricsObserver.observe(metrics)
 })
 
 onBeforeUnmount(() => {
+  metricsObserver?.disconnect()
   heroVideoRef.value?.removeEventListener('loadedmetadata', onVideoReady)
   heroVideoRef.value?.removeEventListener('seeked', onVideoSeeked)
   window.removeEventListener('mousemove', onMouseMove)
@@ -166,13 +189,30 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Anton+SC&family=Space+Mono:wght@400;700&display=swap');
+@font-face {
+  font-family: 'Anton SC';
+  src: url('@/assets/fonts/anton-sc-latin-400.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Space Mono';
+  src: url('@/assets/fonts/space-mono-latin-400.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Space Mono';
+  src: url('@/assets/fonts/space-mono-latin-700.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
 
 .synapse-page { min-height: 100vh; overflow-x: hidden; background: #000; color: #fff; font-family: 'Space Mono', monospace; }
 .synapse-page *, .synapse-page *::before, .synapse-page *::after { box-sizing: border-box; }
 .synapse-page a { text-decoration: none; }
 .synapse-page a:focus-visible, .synapse-page button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
-.synapse-nav { position: fixed; z-index: 100; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; height: 80px; padding: 0 32px; animation: synapse-fade 0.8s 0.8s both; }
+.synapse-nav { position: fixed; z-index: 100; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; height: 80px; padding: 0 32px; animation: synapse-fade 0.8s both; }
 .synapse-menu { display: inline-flex; min-width: 0; height: 48px; align-items: center; border-radius: 14px; background: rgb(255 255 255 / 0.15); color: #fff; backdrop-filter: blur(12px); }
 .synapse-menu-links { gap: 26px; padding: 0 20px; white-space: nowrap; }
 .synapse-menu-links a, .synapse-menu-links :deep(.synapse-menu-control > button) { color: rgb(255 255 255 / .85); font-size: 14px; }
@@ -187,7 +227,7 @@ onBeforeUnmount(() => {
 .synapse-hero-shade { background: rgb(0 0 0 / .25); }
 .synapse-dot-grid { opacity: .05; background-image: radial-gradient(#fff 1px, transparent 1px); background-size: 24px 24px; }
 .synapse-watermark { position: absolute; top: calc(50% + 50px); left: 50%; transform: translate(-50%, -50%); white-space: nowrap; font-family: 'Anton SC', sans-serif; font-size: clamp(120px, 30vw, 521px); letter-spacing: -4px; opacity: .1; background: radial-gradient(circle, rgb(142 127 148 / 0) 0%, #8e7f94 70%); background-clip: text; -webkit-text-fill-color: transparent; pointer-events: none; }
-.synapse-hero-content { position: relative; z-index: 2; display: flex; height: 100%; flex-direction: column; justify-content: flex-end; padding: 96px 32px 48px; animation: synapse-fade 1s .8s both; }
+.synapse-hero-content { position: relative; z-index: 2; display: flex; height: 100%; flex-direction: column; justify-content: flex-end; padding: 96px 32px 48px; animation: synapse-fade 1s both; }
 .synapse-hero-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 30px; }
 .synapse-hero-copy { display: flex; min-width: 0; max-width: min(60%, 700px); flex-direction: column; gap: 16px; }
 .synapse-hero h1, .synapse-hero h2 { margin: 0; color: #fff; font-size: clamp(40px, 10vw, 100px); font-weight: 400; line-height: .95; letter-spacing: -.03em; }

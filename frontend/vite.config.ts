@@ -141,6 +141,11 @@ export default defineConfig(({ mode }) => {
               return 'vendor-stripe'
             }
 
+            // SDK 在模块求值时就会请求支付脚本，不能与首页共用 vendor-misc。
+            if (id.includes('/@airwallex/components-sdk/')) {
+              return 'vendor-airwallex'
+            }
+
             // 其他小型第三方库合并
             return 'vendor-misc'
           }

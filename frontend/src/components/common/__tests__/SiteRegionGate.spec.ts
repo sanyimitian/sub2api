@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import SiteRegionGate from '../SiteRegionGate.vue'
+import { startSiteRegionGate } from '@/composables/siteRegionGate'
 import regionAccess from '@/i18n/locales/zh/regionAccess'
 
 const mocks = vi.hoisted(() => ({ check: vi.fn(), setup: vi.fn(), afterEach: vi.fn(), removeRoute: vi.fn() }))
@@ -9,8 +10,9 @@ vi.mock('@/api/authRegion', () => ({ getSiteRegionAccess: mocks.check }))
 vi.mock('@/api/setup', () => ({ getSetupStatus: mocks.setup }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ afterEach: mocks.afterEach }) }))
 const wrappers: ReturnType<typeof mount>[] = []
-function mountGate() {
+function mountGate(gate?: ReturnType<typeof startSiteRegionGate>) {
   const wrapper = mount(SiteRegionGate, {
+    props: { gate },
     slots: { default: '<div data-test="protected">已登录用户的业务页面</div>' },
     global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { regionAccess } } })] },
   })
@@ -33,6 +35,29 @@ afterEach(() => {
 })
 
 describe('全站地区访问守卫', () => {
+  it('复用首页启动时仍在进行的校验，放行前不渲染业务页面', async () => {
+    let resolve!: (value: { allowed: boolean }) => void
+    mocks.check.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const gate = startSiteRegionGate()
+    const wrapper = mountGate(gate)
+    expect(mocks.check).toHaveBeenCalledOnce()
+    expect(wrapper.find('[data-test="protected"]').exists()).toBe(false)
+    resolve({ allowed: true })
+    await flushPromises()
+    expect(wrapper.find('[data-test="protected"]').exists()).toBe(true)
+    expect(mocks.check).toHaveBeenCalledOnce()
+  })
+
+  it('挂载前收到的全站拒绝优先于先前的成功校验', async () => {
+    const gate = startSiteRegionGate()
+    await flushPromises()
+    block()
+    const wrapper = mountGate(gate)
+    expect(wrapper.text()).toContain(regionAccess.siteDenied)
+    expect(wrapper.find('[data-test="protected"]').exists()).toBe(false)
+    expect(mocks.check).toHaveBeenCalledOnce()
+  })
+
   it('首次校验完成前不挂载业务页面，登录限制模式下可继续访问', async () => {
     let resolve!: (value: { allowed: boolean }) => void
     mocks.check.mockReturnValueOnce(new Promise(done => { resolve = done }))

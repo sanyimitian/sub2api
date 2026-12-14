@@ -2,8 +2,9 @@ import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import SiteRegionGate from '@/components/common/SiteRegionGate.vue'
-import router from './router'
-import i18n, { initI18n } from './i18n'
+import { startSiteRegionGate } from '@/composables/siteRegionGate'
+import router, { loadHomeView } from './router'
+import i18n, { initI18n, preloadHomeLocale } from './i18n'
 import { useAppStore } from '@/stores/app'
 import { updateFavicon } from '@/utils/branding'
 import { isIOSDevice } from '@/utils/device'
@@ -31,12 +32,22 @@ function initThemeClass() {
   document.documentElement.classList.toggle('dark', shouldUseDark)
 }
 
-async function bootstrap() {
+function preloadHome(defaultLanguage?: string) {
+  const poster = new Image()
+  poster.fetchPriority = 'high'
+  poster.src = '/synapse-hero-poster.jpg'
+
+  // 猜测的语言只用于预取；失败时交给正式的语言初始化和路由加载处理。
+  void preloadHomeLocale(defaultLanguage).catch(() => {})
+  return loadHomeView().catch(() => {})
+}
+
+async function bootstrap(gate?: ReturnType<typeof startSiteRegionGate>) {
   // Apply theme class globally before app mount to keep all routes consistent.
   initThemeClass()
   initIOSViewportZoomFix()
 
-  const app = createApp({ render: () => h(SiteRegionGate, null, { default: () => h(App) }) })
+  const app = createApp({ render: () => h(SiteRegionGate, { gate }, { default: () => h(App) }) })
   const pinia = createPinia()
   app.use(pinia)
 
@@ -48,8 +59,10 @@ async function bootstrap() {
   updateFavicon(appStore.siteLogo)
 
   // 注入页面可能来自其他实例的旧缓存，初始化语言前必须获取最新公开设置。
-  const settings = await appStore.fetchPublicSettings(true)
-  await initI18n(settings?.default_language)
+  const settingsRequest = appStore.fetchPublicSettings(true)
+  const homeReady = gate && preloadHome(appStore.cachedPublicSettings?.default_language)
+  const settings = await settingsRequest
+  await Promise.all([initI18n(settings?.default_language, !!gate), homeReady])
 
   app.use(router)
   app.use(i18n)
@@ -59,4 +72,9 @@ async function bootstrap() {
   app.mount('#app')
 }
 
-bootstrap()
+const homeEntry = router.resolve(window.location.pathname).name === 'Home'
+const gate = homeEntry ? startSiteRegionGate() : undefined
+bootstrap(gate).catch(error => {
+  gate?.dispose()
+  throw error
+})

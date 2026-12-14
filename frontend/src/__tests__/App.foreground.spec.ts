@@ -29,6 +29,7 @@ vi.mock('@/components/common/Toast.vue', () => ({ default: { template: '<div />'
 vi.mock('@/components/common/NavigationProgress.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/common/AnnouncementPopup.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/admin/AdminComplianceDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/support/SupportWidget.vue', () => ({ default: { template: '<div />' } }))
 
 let wrapper: ReturnType<typeof mount> | undefined
 let visibility: DocumentVisibilityState

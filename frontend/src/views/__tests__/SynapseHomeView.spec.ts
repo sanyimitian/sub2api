@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { mount, RouterLinkStub } from '@vue/test-utils'
+import { enableAutoUnmount, mount, RouterLinkStub } from '@vue/test-utils'
 import SynapseHomeView from '../SynapseHomeView.vue'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
@@ -40,6 +40,9 @@ function mountHome() {
     },
   })
 }
+
+enableAutoUnmount(afterEach)
+afterEach(() => vi.unstubAllGlobals())
 
 describe('Synapse home navigation', () => {
   beforeEach(() => {
@@ -92,7 +95,8 @@ describe('Synapse home navigation', () => {
     expect(wrapper.get('.synapse-login').findComponent(RouterLinkStub).props('to')).toBe('/admin/dashboard')
     expect(wrapper.getComponent(AnnouncementBell).props('textOnly')).toBe(true)
     expect(wrapper.findAllComponents(RouterLinkStub).some((link) => link.props('to') === '/model-plaza')).toBe(false)
-    expect(authStore.checkAuth).toHaveBeenCalledOnce()
+    // 初始导航已经恢复会话，不重复触发用户信息请求。
+    expect(authStore.checkAuth).not.toHaveBeenCalled()
   })
 
   it('shows the complete navigation while public settings are unavailable', () => {
@@ -122,5 +126,36 @@ describe('Synapse home navigation', () => {
 
     pause.mockRestore()
     wrapper.unmount()
+  })
+
+  it('loads the second video only when scrolled into view, preserving its poster and playback', async () => {
+    let enter!: (entries: { isIntersecting: boolean }[]) => void
+    const disconnect = vi.fn()
+    const observe = vi.fn()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: typeof enter) { enter = callback }
+      observe = observe
+      disconnect = disconnect
+    })
+    const wrapper = mountHome()
+    const video = wrapper.get('#metrics video')
+    expect(observe).toHaveBeenCalledWith(video.element)
+    expect(video.attributes('poster')).toContain('synapse-metrics-poster')
+    expect(video.attributes('src')).toBeUndefined()
+    enter([{ isIntersecting: false }])
+    await nextTick()
+    expect(video.attributes('src')).toBeUndefined()
+    enter([{ isIntersecting: true }])
+    await nextTick()
+    expect(video.attributes('src')).toMatch(/\.mp4$/)
+    expect(video.element).toMatchObject({ autoplay: true, muted: true, loop: true, playsInline: true })
+    expect(disconnect).toHaveBeenCalled()
+  })
+
+  it('retains video playback on browsers without IntersectionObserver', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const wrapper = mountHome()
+    await nextTick()
+    expect(wrapper.get('#metrics video').attributes('src')).toMatch(/\.mp4$/)
   })
 })
