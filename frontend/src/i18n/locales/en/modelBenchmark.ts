@@ -1,5 +1,8 @@
 export default {
   evaluationMode: 'Evaluation mode',
+  requestMode: 'Request mode',
+  requestModes: { auto: 'Automatic', stream: 'Streaming only', non_stream: 'Non-streaming only' },
+  requestModeHint: 'Try streaming first. If the provider does not support it, retry without streaming.',
   modes: { responses: 'API (Responses)', claude_code: 'Claude Code (no tools)', gemini: 'Gemini native' },
   modeGuide: {
     title: 'Models use different protocols. Choose a mode supported by your endpoint:',

@@ -9,6 +9,15 @@
       </select>
       <span class="block text-xs leading-5 text-gray-500">{{ t(modelValue === 'gemini' ? 'modelBenchmark.geminiHint' : modelValue === 'claude_code' ? 'modelBenchmark.claudeCodeHint' : 'modelBenchmark.protocol') }}</span>
     </label>
+    <label v-if="!modelValue || modelValue === 'responses'" class="block space-y-1">
+      <span>{{ t('modelBenchmark.requestMode') }}</span>
+      <select :value="requestMode || 'auto'" name="request_mode" class="input w-full" :disabled="disabled" @change="emit('update:requestMode', ($event.target as HTMLSelectElement).value as RequestMode)">
+        <option value="auto">{{ t('modelBenchmark.requestModes.auto') }}</option>
+        <option value="stream">{{ t('modelBenchmark.requestModes.stream') }}</option>
+        <option value="non_stream">{{ t('modelBenchmark.requestModes.non_stream') }}</option>
+      </select>
+      <span v-if="!requestMode || requestMode === 'auto'" class="block text-xs leading-5 text-gray-500">{{ t('modelBenchmark.requestModeHint') }}</span>
+    </label>
     <div role="note" class="rounded-lg bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
       <p class="font-medium">{{ t('modelBenchmark.modeGuide.title') }}</p>
       <ul class="mt-1 list-disc space-y-0.5 pl-4">
@@ -23,8 +32,8 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import type { EvaluationMode } from '@/api/admin/model-benchmarks'
-defineProps<{ modelValue?: EvaluationMode; disabled?: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [value: EvaluationMode] }>()
+import type { EvaluationMode, RequestMode } from '@/api/admin/model-benchmarks'
+defineProps<{ modelValue?: EvaluationMode; requestMode?: RequestMode; disabled?: boolean }>()
+const emit = defineEmits<{ 'update:modelValue': [value: EvaluationMode]; 'update:requestMode': [value: RequestMode] }>()
 const { t } = useI18n()
 </script>

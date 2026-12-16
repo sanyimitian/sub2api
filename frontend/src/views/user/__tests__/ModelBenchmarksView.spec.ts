@@ -252,16 +252,18 @@ describe('user model benchmarks', () => {
     for (const call of Object.values(benchmarks)) expect(call).not.toHaveBeenCalled()
   })
 
-  it('submits only a manual test with today’s suite and clears its key', async () => {
+  it.each(['auto', 'stream', 'non_stream'])('submits a manual test in %s mode and clears its key', async requestMode => {
     vi.mocked(userBenchmarks.create).mockResolvedValue({ ...run, status: 'queued', pass_rate: null, queue_position: 1 })
     const wrapper = render()
     await flushPromises()
     await wrapper.get('[name="base_url"]').setValue('https://own.example.com/v1')
     await wrapper.get('[name="api_key"]').setValue('user-secret')
     await wrapper.get('[name="model"]').setValue('test-model')
+    expect((wrapper.get('[name="request_mode"]').element as HTMLSelectElement).value).toBe('auto')
+    await wrapper.get('[name="request_mode"]').setValue(requestMode)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(userBenchmarks.create).toHaveBeenCalledWith({ base_url: 'https://own.example.com/v1', api_key: 'user-secret', model: 'test-model', effort: 'medium', evaluation_mode: 'responses', suite_id: 'today' }, expect.any(AbortSignal))
+    expect(userBenchmarks.create).toHaveBeenCalledWith({ base_url: 'https://own.example.com/v1', api_key: 'user-secret', model: 'test-model', effort: 'medium', evaluation_mode: 'responses', request_mode: requestMode, suite_id: 'today' }, expect.any(AbortSignal))
     expect((wrapper.get('[name="api_key"]').element as HTMLInputElement).value).toBe('')
   })
 

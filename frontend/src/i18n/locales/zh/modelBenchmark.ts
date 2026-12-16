@@ -1,5 +1,8 @@
 export default {
   evaluationMode: '评测模式',
+  requestMode: '请求模式',
+  requestModes: { auto: '自动兼容', stream: '强制流式', non_stream: '强制非流式' },
+  requestModeHint: '优先使用流式请求。上游不支持时，会尝试非流式请求。',
   modes: { responses: 'API（Responses）', claude_code: 'Claude Code（无工具）', gemini: 'Gemini 原生' },
   modeGuide: {
     title: '不同模型适用的协议不同，请按线路选择评测模式：',

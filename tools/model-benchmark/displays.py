@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
-from store import CATEGORIES, EFFORTS, Problem, RESULT_PAGE_SIZE, result_cursor, encode_result_cursor, mask_result_url, result_group_filter
+from store import CATEGORIES, EFFORTS, REQUEST_MODES, Problem, RESULT_PAGE_SIZE, result_cursor, encode_result_cursor, mask_result_url, result_group_filter
 from transport import RequestFailure, public_addresses
 from api_errors import sanitize_api_error_details
 
@@ -144,6 +144,10 @@ def sanitize_feed(data):
             if mode not in ("responses", "claude_code", "gemini"):
                 raise ValueError("Invalid evaluation mode")
             record["evaluation_mode"] = mode
+            request_mode = result.get("request_mode", "auto")
+            if request_mode not in REQUEST_MODES:
+                raise ValueError("Invalid request mode")
+            record["request_mode"] = request_mode
             if result.get("group_id") is not None or result.get("group_name"):
                 record["group_id"] = integer(result.get("group_id"), 9007199254740991)
                 if record["group_id"] == 0:

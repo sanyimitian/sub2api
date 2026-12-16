@@ -249,6 +249,9 @@ class Engine:
                    "reasoning": {"effort": run["effort"]}, "store": False}
         mode = run.get("evaluation_mode", "responses")
         client = {"responses": self.client, "claude_code": self.claude_client, "gemini": self.gemini_client}[mode]
+        auto = mode == 'responses' and run.get('request_mode', 'auto') == 'auto'
+        if mode == 'responses' and run.get('request_mode') != 'non_stream' and not run.get('_prefer_json'):
+            payload['stream'] = True
         data = None
         while True:
             if not self.wait_for_resources(run['id']):
@@ -258,12 +261,18 @@ class Engine:
             try:
                 target_options = {"group_id": run["group_id"]} if run.get("group_id") is not None else {}
                 data = client.generate(run["base_url"], run["api_key"], payload, **target_options)
+                if auto and 'stream' not in payload and data.get('status') == 'completed':
+                    run['_prefer_json'] = True
                 break
             except RequestFailure as exc:
                 failure = {"status": "api_error", "api_error_code": exc.code}
                 if exc.code == "http_error" and type(exc.status) is int and 300 <= exc.status <= 599:
                     failure["http_status"] = exc.status
                 delays = retry_delays(exc)
+                if auto and payload.get('stream') and exc.code == 'http_error' and exc.status in (400, 406, 415, 422):
+                    # One fallback per question, sharing the existing retry budget.
+                    payload = {k: v for k, v in payload.items() if k != 'stream'}
+                    delays = HTTP_RETRY_DELAYS
                 if result["attempts"] <= len(delays) and not self.store.cancelled(run["id"]):
                     result["retry_errors"].append(failure)
                     time.sleep(delays[result["attempts"] - 1])

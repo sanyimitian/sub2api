@@ -18,6 +18,17 @@ from test_worker import Fixture, FakeGrader
 
 
 class DisplayTests(Fixture):
+    def test_request_mode_feed_validation_and_legacy_default(self):
+        _, feed = self.feed()
+        item = feed["items"][0]
+        del item["request_mode"]
+        self.assertEqual(sanitize_feed(feed)[0]["results"][0]["request_mode"], "auto")
+        item["request_mode"] = "stream"
+        self.assertEqual(sanitize_feed(feed)[0]["results"][0]["request_mode"], "stream")
+        item["request_mode"] = "unknown"
+        with self.assertRaises(ValueError):
+            sanitize_feed(feed)
+
     def test_evaluation_modes_survive_export_import_and_legacy_defaults(self):
         _, feed = self.feed()
         item = feed["items"][0]

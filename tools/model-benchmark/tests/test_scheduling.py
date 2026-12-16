@@ -12,6 +12,40 @@ from test_worker import Fixture, FakeGrader
 
 
 class ScheduleTests(Fixture):
+    def test_request_mode_migration_and_validation(self):
+        run = self.create()
+        plan = self.plan()
+        with self.store.transaction() as db:
+            db.execute("ALTER TABLE runs DROP COLUMN request_mode")
+            db.execute("ALTER TABLE schedules DROP COLUMN request_mode")
+        reopened = Store(self.root / "data", self.store.bank, clock=lambda: self.date)
+        self.assertEqual(reopened.detail(run["id"])["request_mode"], "auto")
+        self.assertEqual(reopened.list_schedules()["items"][0]["request_mode"], "auto")
+        for invalid in (None, False, "unknown", []):
+            with self.subTest(invalid=invalid), self.assertRaises(Problem):
+                self.create(request_mode=invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(Problem):
+                self.plan(request_mode=invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(Problem):
+                reopened.update_schedule(plan["id"], {"request_mode": invalid})
+
+    def test_request_mode_snapshots_and_reruns(self):
+        first = self.create(request_mode="non_stream")
+        self.assertEqual(self.store.claim()["request_mode"], "non_stream")
+        self.store.finish(first["id"], "failed")
+        retry = self.store.rerun(first["id"])
+        self.assertEqual(retry["request_mode"], "non_stream")
+        self.store.finish(retry["id"], "failed")
+        plan = self.plan(request_mode="stream", public_results=True)
+        run = self.store.run_schedule(plan["id"])
+        self.store.update_schedule(plan["id"], {"request_mode": "non_stream"})
+        self.assertEqual(self.store.claim()["request_mode"], "stream")
+        self.store.finish(run["id"], "completed")
+        self.assertEqual(self.store.public_results()["items"][0]["request_mode"], "stream")
+        self.date += timedelta(days=1)
+        self.assertEqual(self.store.enqueue_due_schedules(), 1)
+        self.assertEqual(self.store.claim()["request_mode"], "non_stream")
+
     def test_group_run_executes_with_private_target_and_group_assertion(self):
         self.store.refresh({"coding": 0, "math": 1, "reasoning": 0})
         plan = self.plan(group_id=7, group_name="Premium")

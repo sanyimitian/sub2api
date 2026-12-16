@@ -57,7 +57,7 @@ func TestModelBenchmarkGroupScheduleResolvesTargetOnServer(t *testing.T) {
 	})
 	router.POST("/schedules", h.Schedules)
 	base := `{"group_id":4,"model":"model-a","name":"Daily","cron_expression":"@every 1h","enabled":true,"public_results":true}`
-	for _, field := range []string{`"base_url":"https://attacker.example"`, `"api_key":"browser-key"`, `"group_name":"fake"`, `"owner_user_id":999`} {
+	for _, field := range []string{`"base_url":"https://attacker.example"`, `"api_key":"browser-key"`, `"group_name":"fake"`, `"owner_user_id":999`, `"request_mode":"unknown"`} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("POST", "/schedules", strings.NewReader(strings.TrimSuffix(base, "}")+","+field+"}")))
 		require.Equal(t, 400, w.Code)
@@ -74,6 +74,13 @@ func TestModelBenchmarkGroupScheduleResolvesTargetOnServer(t *testing.T) {
 	require.Equal(t, "Trusted group", received["group_name"])
 	require.NotContains(t, w.Body.String(), "secret")
 	require.Equal(t, "responses", received["evaluation_mode"])
+	require.Equal(t, "auto", received["request_mode"])
+	for _, mode := range []string{"stream", "non_stream", "auto"} {
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/schedules", strings.NewReader(strings.TrimSuffix(base, "}")+`,"request_mode":"`+mode+`"}`)))
+		require.Equal(t, 201, w.Code, w.Body.String())
+		require.Equal(t, mode, received["request_mode"])
+	}
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("POST", "/schedules", strings.NewReader(strings.TrimSuffix(base, "}")+`,"evaluation_mode":"claude_code"}`)))
 	require.Equal(t, 201, w.Code, w.Body.String())
@@ -85,6 +92,22 @@ func TestModelBenchmarkGroupScheduleResolvesTargetOnServer(t *testing.T) {
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("POST", "/schedules", strings.NewReader(strings.TrimSuffix(base, "}")+`,"evaluation_mode":"shell"}`)))
 	require.Equal(t, 400, w.Code)
+}
+
+func TestModelBenchmarkPublicRequestMode(t *testing.T) {
+	for _, mode := range []string{"", "auto", "stream", "non_stream", "unknown"} {
+		fixture := benchmarkPublicFixture()
+		fixture["items"].([]any)[0].(map[string]any)["request_mode"] = mode
+		body, err := json.Marshal(fixture)
+		require.NoError(t, err)
+		feed, err := decodeBenchmarkPublicFeed(body)
+		if mode == "unknown" {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, mode, feed.Items[0].RequestMode)
+	}
 }
 
 func TestModelBenchmarkPublicEvaluationMode(t *testing.T) {

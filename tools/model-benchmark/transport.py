@@ -60,6 +60,85 @@ def public_addresses(host: str, port: int, allow_private: bool = False) -> list[
     return addresses
 
 
+def read_responses_stream(response):
+    # Bound the whole event stream, including comments and unterminated lines.
+    remaining = 8 * 1024 * 1024
+    fields, event_name = [], ''
+    parts, items, metadata = {}, {}, {}
+    invalid = RequestFailure('流式响应格式不正确', code='response_error')
+    while True:
+        line = response.readline(remaining + 1)
+        if not line:
+            break
+        remaining -= len(line)
+        if remaining < 0:
+            raise RequestFailure('API 响应超过大小限制', code='response_error')
+        line = line.rstrip(b'\r\n')
+        if line:
+            field, _, value = line.partition(b':')
+            if field == b'data':
+                fields.append(value.lstrip(b' '))
+            elif field == b'event':
+                event_name = value.strip().decode()
+            continue
+        if not fields:
+            event_name = ''
+            continue
+        raw = b'\n'.join(fields)
+        fields.clear()
+        if raw.strip() == b'[DONE]':
+            break
+        event = json.loads(raw)
+        if not isinstance(event, dict):
+            raise invalid
+        kind = event.get('type', event_name)
+        event_name = ''
+        if kind in ('error', 'response.failed', 'response.cancelled') or event.get('error'):
+            raise RequestFailure('上游流式请求失败', code='response_error')
+        if kind in ('response.created', 'response.in_progress', 'response.completed', 'response.incomplete'):
+            obj = event.get('response')
+            if not isinstance(obj, dict):
+                raise invalid
+            metadata.update({k: obj[k] for k in ('model', 'usage', 'reasoning') if k in obj})
+            if kind in ('response.completed', 'response.incomplete'):
+                status = kind.split('.')[1]
+                if obj.get('status', status) != status:
+                    raise invalid
+                result = {**metadata, **obj, 'status': status}
+                # Prefer authoritative final output. Some proxies send only deltas.
+                if not result.get('output'):
+                    finished = set(items)
+                    for (index, _), chunks in sorted(parts.items()):
+                        item = items.setdefault(index, {'type': 'message', 'content': []})
+                        if item.get('type') == 'message' and index not in finished:
+                            item['content'].append({'type': 'output_text', 'text': ''.join(chunks)})
+                    result['output'] = [items[i] for i in sorted(items)]
+                details = result.get('incomplete_details')
+                reason = details.get('reason') if isinstance(details, dict) else None
+                if status == 'incomplete' and reason not in ('max_output_tokens', 'content_filter'):
+                    raise RequestFailure('上游流式响应未完成', code='response_error')
+                return result
+        elif kind in ('response.output_text.delta', 'response.output_text.done', 'response.output_item.done'):
+            index, content = event.get('output_index', 0), event.get('content_index', 0)
+            if any(type(i) is not int or i < 0 for i in (index, content)):
+                raise invalid
+            if kind == 'response.output_item.done':
+                item = event.get('item')
+                if not isinstance(item, dict):
+                    raise invalid
+                if item.get('type') != 'message' or item.get('content'):
+                    items[index] = item
+            else:
+                text = event.get('delta' if kind.endswith('.delta') else 'text')
+                if not isinstance(text, str):
+                    raise invalid
+                if kind.endswith('.done'):
+                    parts[index, content] = [text]
+                else:
+                    parts.setdefault((index, content), []).append(text)
+    raise RequestFailure('流式响应中断，未收到完成事件', code='response_error')
+
+
 class ResponsesClient:
     def __init__(self, allow_private: bool = False, timeout: int = 600):
         self.allow_private = allow_private
@@ -110,6 +189,8 @@ class ResponsesClient:
                 auth_header: "Bearer " + key if auth_header == "Authorization" else key,
                 "Content-Type": "application/json",
             }
+            if payload.get("stream"):
+                headers["Accept"] = "text/event-stream"
             if group_id is not None:
                 headers["X-Sub2API-Benchmark-Group-ID"] = str(group_id)
             conn.request("POST", u.path, body=json.dumps(payload).encode(), headers=headers)
@@ -136,10 +217,13 @@ class ResponsesClient:
                     except (OSError, http.client.HTTPException, ValueError):
                         pass
                 raise RequestFailure(f"API 返回 HTTP {response.status}", response.status)
-            body = response.read(8 * 1024 * 1024 + 1)
-            if len(body) > 8 * 1024 * 1024:
-                raise RequestFailure("API 响应超过大小限制", code="response_error")
-            data = json.loads(body)
+            if response.getheader('Content-Type', '').split(';')[0].strip().lower() == 'text/event-stream' and payload.get('stream'):
+                data = read_responses_stream(response)
+            else:
+                body = response.read(8 * 1024 * 1024 + 1)
+                if len(body) > 8 * 1024 * 1024:
+                    raise RequestFailure("API 响应超过大小限制", code="response_error")
+                data = json.loads(body)
             if not isinstance(data, dict):
                 raise RequestFailure("API 返回格式不正确", code="response_error")
             # Ensure even an upstream echo never stores the submitted key.

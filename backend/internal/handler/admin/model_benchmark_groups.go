@@ -109,6 +109,10 @@ func (h *ModelBenchmarkHandler) GroupModels(c *gin.Context) {
 	response.Success(c, gin.H{"models": models})
 }
 
+func validBenchmarkRequestMode(mode string) bool {
+	return mode == "auto" || mode == "stream" || mode == "non_stream"
+}
+
 // No browser-supplied destination, credential or display name can override the
 // selected group. Only the resolved server target is sent to the worker.
 func (h *ModelBenchmarkHandler) prepareGroupSchedule(c *gin.Context) bool {
@@ -121,6 +125,7 @@ func (h *ModelBenchmarkHandler) prepareGroupSchedule(c *gin.Context) bool {
 		Model          string `json:"model"`
 		Effort         string `json:"effort"`
 		EvaluationMode string `json:"evaluation_mode"`
+		RequestMode    string `json:"request_mode"`
 		Name           string `json:"name"`
 		Cron           string `json:"cron_expression"`
 		Enabled        bool   `json:"enabled"`
@@ -144,6 +149,13 @@ func (h *ModelBenchmarkHandler) prepareGroupSchedule(c *gin.Context) bool {
 		response.BadRequest(c, "评测模式不受支持")
 		return false
 	}
+	if input.RequestMode == "" {
+		input.RequestMode = "auto"
+	}
+	if !validBenchmarkRequestMode(input.RequestMode) {
+		response.BadRequest(c, "请求模式不受支持")
+		return false
+	}
 	if input.Effort == "" {
 		input.Effort = "medium"
 	}
@@ -155,11 +167,12 @@ func (h *ModelBenchmarkHandler) prepareGroupSchedule(c *gin.Context) bool {
 	data := struct {
 		*service.BenchmarkGroupTarget
 		EvaluationMode string `json:"evaluation_mode"`
+		RequestMode    string `json:"request_mode"`
 		Name           string `json:"name"`
 		Cron           string `json:"cron_expression"`
 		Enabled        bool   `json:"enabled"`
 		Public         bool   `json:"public_results"`
-	}{target, input.EvaluationMode, input.Name, input.Cron, input.Enabled, input.Public}
+	}{target, input.EvaluationMode, input.RequestMode, input.Name, input.Cron, input.Enabled, input.Public}
 	body, err := json.Marshal(data)
 	if err != nil {
 		response.InternalError(c, "无法创建分组测试")
