@@ -1097,6 +1097,7 @@ async function handleRegister(): Promise<void> {
     await router.push('/dashboard')
   } catch (error: unknown) {
     // Handle registration error
+    if (extractApiErrorCode(error) === 'REGISTRATION_IP_LIMIT') return
     errorMessage.value = buildRegistrationErrorMessage(error, t('auth.registrationFailed'))
 
     // Also show error toast

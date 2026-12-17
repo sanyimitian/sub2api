@@ -7,6 +7,9 @@ import (
 )
 
 type User struct {
+	// 仅自助注册时写入，管理员代建账号不占用名额。
+	RegistrationIPHash string `json:"-"`
+
 	ID             int64
 	Email          string
 	Username       string

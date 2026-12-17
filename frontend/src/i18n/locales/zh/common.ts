@@ -255,6 +255,8 @@ export default {
       EMAIL_BLOCKED: '该邮箱不允许注册，请更换其他邮箱。',
     },
     registrationFailed: '注册失败，请重试。',
+    registrationIPLimitTitle: '当前 IP 地址已超过今日注册数量限制',
+    registrationIPLimitMessage: '如有需要，请联系管理员代为注册。',
     emailDomainRegistrationLimit:
       '该邮箱域名无法注册新账户。请使用主流邮箱注册；如需使用企业邮箱，请联系客服添加域名白名单。',
     emailSuffixNotAllowed: '该邮箱域名不在允许注册范围内。',

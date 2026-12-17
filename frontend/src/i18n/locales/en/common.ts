@@ -255,6 +255,8 @@ export default {
       EMAIL_BLOCKED: 'This email address is not allowed. Please use a different one.',
     },
     registrationFailed: 'Registration failed. Please try again.',
+    registrationIPLimitTitle: 'Daily registration limit reached for this IP address',
+    registrationIPLimitMessage: 'If you need another account, please contact the administrator for help registering.',
     emailDomainRegistrationLimit:
       'This email domain cannot register another account. Please use a mainstream email, or contact support to add your enterprise domain to the allowlist.',
     emailSuffixNotAllowed: 'This email domain is not allowed for registration.',

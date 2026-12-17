@@ -1412,6 +1412,27 @@
                 <Toggle v-model="form.registration_enabled" />
               </div>
 
+              <div class="flex items-center justify-between gap-4 border-t border-gray-100 pt-4 dark:border-dark-700">
+                <div>
+                  <label for="registration-ip-daily-limit" class="font-medium text-gray-900 dark:text-white">
+                    {{ t("admin.settings.registration.ipDailyLimit") }}
+                  </label>
+                  <p id="registration-ip-daily-hint" class="text-sm text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.registration.ipDailyLimitHint") }}
+                  </p>
+                </div>
+                <input
+                  id="registration-ip-daily-limit"
+                  v-model.number="form.registration_ip_daily_limit"
+                  aria-describedby="registration-ip-daily-hint"
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  class="input w-24 shrink-0"
+                />
+              </div>
+
               <!-- Email Verification -->
               <div
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
@@ -9941,6 +9962,7 @@ function platformQuotaRows(map: DefaultPlatformQuotasMap | undefined): string[] 
 
 const form = reactive<SettingsForm>({
   registration_enabled: true,
+  registration_ip_daily_limit: 1,
   email_verify_enabled: false,
   registration_email_suffix_whitelist: [],
   registration_email_domain_quota_enabled: false,
@@ -11524,6 +11546,11 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    if (!Number.isSafeInteger(form.registration_ip_daily_limit) || form.registration_ip_daily_limit < 1) {
+      appStore.showError(t("admin.settings.registration.ipDailyLimitError"));
+      return;
+    }
+
     const availabilityThreshold = form.public_transit_availability_adjustment_threshold;
     if (
       typeof availabilityThreshold !== "number" ||
@@ -11708,6 +11735,7 @@ async function saveSettings() {
 
     const payload: UpdateSettingsRequest = {
       registration_enabled: form.registration_enabled,
+      registration_ip_daily_limit: form.registration_ip_daily_limit,
       email_verify_enabled: form.email_verify_enabled,
       registration_email_suffix_whitelist:
         registrationEmailSuffixWhitelistTags.value.map((suffix) =>

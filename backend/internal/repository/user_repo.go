@@ -106,16 +106,19 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 	if domainLimit != "" {
 		lockKeys = append(lockKeys, registrationEmailDomainLockKey(domainLimit))
 	}
-	releaseEmailLock, err := lockRepositoryScopedKeys(
+	if userIn.RegistrationIPHash != "" {
+		lockKeys = append(lockKeys, "registration-ip:"+userIn.RegistrationIPHash)
+	}
+	releaseRegistrationLocks, err := lockRepositoryScopedKeys(
 		txCtx,
 		txClient,
-		txAwareSQLExecutor(txCtx, r.sql, r.client),
+		txClient,
 		lockKeys...,
 	)
 	if err != nil {
 		return err
 	}
-	defer releaseEmailLock()
+	defer releaseRegistrationLocks()
 
 	if domainLimit != "" {
 		count, err := countUsersByEmailDomainWithClient(txCtx, txClient, domainLimit)
@@ -158,6 +161,12 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 		Save(txCtx)
 	if err != nil {
 		return translatePersistenceError(err, nil, service.ErrEmailExists)
+	}
+
+	if userIn.RegistrationIPHash != "" {
+		if err := claimRegistrationIP(txCtx, txClient, userIn.RegistrationIPHash, created.ID, created.CreatedAt); err != nil {
+			return err
+		}
 	}
 
 	if err := r.syncUserAllowedGroupsWithClient(txCtx, txClient, created.ID, userIn.AllowedGroups); err != nil {

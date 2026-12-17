@@ -182,7 +182,7 @@ func TestRegisterOAuthEmailAccountRollsBackCreatedUserWhenTokenPairGenerationFai
 
 	tokenPair, user, err := authService.RegisterOAuthEmailAccount(
 		context.Background(),
-		"fresh@example.com",
+		"fresh@mailbox.com",
 		"Secret-123",
 		"246810",
 		"INVITE123",
@@ -200,14 +200,14 @@ func TestRegisterOAuthEmailAccountRollsBackCreatedUserWhenTokenPairGenerationFai
 }
 
 func TestRegisterOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
-	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
+	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.company": 1}}
 	authService := newOAuthEmailFlowAuthService(
 		userRepo,
 		&redeemCodeRepoStub{},
 		&refreshTokenCacheStub{},
 		map[string]string{
 			SettingKeyRegistrationEnabled:                 "true",
-			SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+			SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 			SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 		},
 		&emailCacheStub{data: &VerificationCodeData{
@@ -220,7 +220,7 @@ func TestRegisterOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
 
 	_, _, err := authService.RegisterOAuthEmailAccount(
 		context.Background(),
-		"second@custom.example",
+		"second@custom.company",
 		"Secret-123",
 		"246810",
 		"",
@@ -231,14 +231,14 @@ func TestRegisterOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
 }
 
 func TestRegisterVerifiedOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
-	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
+	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.company": 1}}
 	authService := newOAuthEmailFlowAuthService(
 		userRepo,
 		nil,
 		&refreshTokenCacheStub{},
 		map[string]string{
 			SettingKeyRegistrationEnabled:                 "true",
-			SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+			SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 			SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 		},
 		&emailCacheStub{},
@@ -247,7 +247,7 @@ func TestRegisterVerifiedOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T)
 
 	_, _, err := authService.RegisterVerifiedOAuthEmailAccount(
 		context.Background(),
-		"second@custom.example",
+		"second@custom.company",
 		"Secret-123",
 		"",
 		"oidc",
@@ -257,47 +257,47 @@ func TestRegisterVerifiedOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T)
 }
 
 func TestSendPendingOAuthVerifyCode_NonWhitelistDomainLimit(t *testing.T) {
-	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
+	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.company": 1}}
 	authService := newOAuthEmailFlowAuthService(
 		userRepo,
 		nil,
 		nil,
 		map[string]string{
 			SettingKeyRegistrationEnabled:                 "true",
-			SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+			SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 			SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 		},
 		&emailCacheStub{},
 		nil,
 	)
 
-	_, err := authService.SendPendingOAuthVerifyCode(context.Background(), "second@custom.example")
+	_, err := authService.SendPendingOAuthVerifyCode(context.Background(), "second@custom.company")
 	require.ErrorIs(t, err, ErrEmailDomainRegistrationLimit)
 }
 
 // 域名限量注册开关默认关闭：白名单外域名在 pending OAuth 发码阶段即被严格拒绝。
 func TestSendPendingOAuthVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled(t *testing.T) {
-	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
+	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.company": 0}}
 	authService := newOAuthEmailFlowAuthService(
 		userRepo,
 		nil,
 		nil,
 		map[string]string{
 			SettingKeyRegistrationEnabled:              "true",
-			SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
+			SettingKeyRegistrationEmailSuffixWhitelist: `["@mailbox.com"]`,
 		},
 		&emailCacheStub{},
 		nil,
 	)
 
-	_, err := authService.SendPendingOAuthVerifyCode(context.Background(), "first@custom.example")
+	_, err := authService.SendPendingOAuthVerifyCode(context.Background(), "first@custom.company")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 }
 
 func TestSendPendingOAuthVerifyCode_NilServiceReturnsUnavailable(t *testing.T) {
 	var authService *AuthService
 
-	_, err := authService.SendPendingOAuthVerifyCode(context.Background(), "fresh@example.com")
+	_, err := authService.SendPendingOAuthVerifyCode(context.Background(), "fresh@mailbox.com")
 
 	require.ErrorIs(t, err, ErrServiceUnavailable)
 }
@@ -326,7 +326,7 @@ func TestRegisterOAuthEmailAccountSetsNormalizedSignupSourceOnCreatedUser(t *tes
 
 	tokenPair, user, err := authService.RegisterOAuthEmailAccount(
 		context.Background(),
-		"fresh@example.com",
+		"fresh@mailbox.com",
 		"Secret-123",
 		"246810",
 		"",
@@ -349,13 +349,13 @@ func TestRegisterOAuthEmailAccountKeepsGitHubAndGoogleSignupSource(t *testing.T)
 	}{
 		{
 			name:         "github",
-			email:        "github@example.com",
+			email:        "github@mailbox.com",
 			signupSource: " GitHub ",
 			want:         "github",
 		},
 		{
 			name:         "google",
-			email:        "google@example.com",
+			email:        "google@mailbox.com",
 			signupSource: " Google ",
 			want:         "google",
 		},
@@ -426,7 +426,7 @@ func TestRegisterOAuthEmailAccountFallsBackUnknownSignupSourceToEmail(t *testing
 
 	tokenPair, user, err := authService.RegisterOAuthEmailAccount(
 		context.Background(),
-		"fallback@example.com",
+		"fallback@mailbox.com",
 		"Secret-123",
 		"246810",
 		"",
@@ -520,7 +520,7 @@ func TestFinalizeOAuthEmailAccount_SnapshotsPlatformQuotaDefaults(t *testing.T) 
 
 	user := &User{
 		ID:           99,
-		Email:        "newuser@example.com",
+		Email:        "newuser@mailbox.com",
 		Role:         RoleUser,
 		Status:       StatusActive,
 		SignupSource: "oidc",

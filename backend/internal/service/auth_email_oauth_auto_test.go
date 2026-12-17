@@ -62,7 +62,7 @@ func TestEmailOAuthAuto_SnapshotsPlatformQuotaDefaults(t *testing.T) {
 
 	user, err := svc.createEmailOAuthUser(
 		context.Background(),
-		"newoauth@example.com",
+		"newoauth@mailbox.com",
 		"newoauth",
 		"github",
 		"", // invitationCode

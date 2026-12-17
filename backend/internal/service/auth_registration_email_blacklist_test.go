@@ -44,11 +44,11 @@ func TestAuthService_SendVerifyCode_BlacklistedEmailRejected(t *testing.T) {
 	svc := newAuthService(&userRepoStub{}, map[string]string{
 		SettingKeyRegistrationEnabled:        "true",
 		SettingKeyEmailVerifyEnabled:         "true",
-		SettingKeyRegistrationEmailBlacklist: `["blocked@example.com"]`,
+		SettingKeyRegistrationEmailBlacklist: `["blocked@mailbox.com"]`,
 	}, nil, nil)
 
-	require.ErrorIs(t, svc.SendVerifyCode(context.Background(), "blocked+x@example.com"), ErrEmailBlocked)
-	_, err := svc.SendVerifyCodeAsync(context.Background(), "blocked@example.com")
+	require.ErrorIs(t, svc.SendVerifyCode(context.Background(), "blocked+x@mailbox.com"), ErrEmailBlocked)
+	_, err := svc.SendVerifyCodeAsync(context.Background(), "blocked@mailbox.com")
 	require.ErrorIs(t, err, ErrEmailBlocked)
 }
 

@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS user_provider_default_grants (
 )`)
 	require.NoError(t, err)
 
+	_, err = db.Exec("CREATE TABLE registration_ip_limits (ip_hash TEXT NOT NULL, registered_on DATE NOT NULL, user_id BIGINT PRIMARY KEY)")
+	require.NoError(t, err)
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(drv)))
 	t.Cleanup(func() { _ = client.Close() })
@@ -145,9 +147,9 @@ func TestAuthServiceRegisterDualWritesEmailIdentity(t *testing.T) {
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
 		service.SettingKeyRegistrationEnabled: "true",
 	}, nil)
-	ctx := context.Background()
+	ctx := service.WithSessionBinding(context.Background(), &service.SessionBinding{IP: "192.0.2.10"})
 
-	token, user, err := svc.Register(ctx, "user@example.com", "Password123")
+	token, user, err := svc.Register(ctx, "user@mailbox.com", "Password123")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, user)
@@ -162,7 +164,7 @@ func TestAuthServiceRegisterDualWritesEmailIdentity(t *testing.T) {
 		Where(
 			authidentity.ProviderTypeEQ("email"),
 			authidentity.ProviderKeyEQ("email"),
-			authidentity.ProviderSubjectEQ("user@example.com"),
+			authidentity.ProviderSubjectEQ("user@mailbox.com"),
 		).
 		Only(ctx)
 	require.NoError(t, err)

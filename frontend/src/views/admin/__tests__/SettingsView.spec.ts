@@ -368,6 +368,7 @@ const ImageUploadStub = defineComponent({
 
 const baseSettingsResponse = {
   registration_enabled: true,
+  registration_ip_daily_limit: 1,
   email_verify_enabled: false,
   registration_email_suffix_whitelist: [],
   promo_code_enabled: true,
@@ -819,6 +820,26 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(minimum.element.disabled).toBe(false);
     expect(maximum.element.disabled).toBe(false);
     expect(threshold.element.disabled).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("loads and saves the daily registration limit per IP, rejecting invalid values", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, registration_ip_daily_limit: 3 });
+    const wrapper = mountView();
+    await flushPromises();
+    const limit = wrapper.get<HTMLInputElement>("#registration-ip-daily-limit");
+    expect(limit.element.value).toBe("3");
+    for (const value of ["", "0", "-1", "1.5"]) {
+      await limit.setValue(value);
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings).not.toHaveBeenCalled();
+      expect(showError).toHaveBeenCalledWith("admin.settings.registration.ipDailyLimitError");
+    }
+    await limit.setValue("2");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ registration_ip_daily_limit: 2 }));
     wrapper.unmount();
   });
 

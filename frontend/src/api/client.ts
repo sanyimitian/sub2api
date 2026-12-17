@@ -127,6 +127,9 @@ apiClient.interceptors.response.use(
 
       // 全站拒绝独立通知根级守卫；登录模式不影响已有会话。
       notifySiteRegionBlocked(apiData)
+      if (apiData.reason === 'REGISTRATION_IP_LIMIT') {
+        window.dispatchEvent(new CustomEvent('registration-ip-limit'))
+      }
 
       // 登录页继续使用已有提示流程。
       if (

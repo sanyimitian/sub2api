@@ -437,7 +437,7 @@ func TestAuthService_Register_EmailSuffixNotAllowed(t *testing.T) {
 	repo := &userRepoStub{domainCounts: map[string]int{"other.com": 1}}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com","@company.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com","@company.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil, nil)
 
@@ -449,40 +449,40 @@ func TestAuthService_Register_EmailSuffixNotAllowed(t *testing.T) {
 }
 
 func TestAuthService_Register_NonWhitelistDomainAllowsFirstAccount(t *testing.T) {
-	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.example": 0}}
+	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.company": 0}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil, nil)
 
-	_, user, err := svc.Register(context.Background(), "first@custom.example", "Password123")
+	_, user, err := svc.Register(context.Background(), "first@custom.company", "Password123")
 	require.NoError(t, err)
 	require.Equal(t, int64(9), user.ID)
 }
 
 func TestAuthService_Register_NonWhitelistDomainRejectsSecondAccount(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
+	repo := &userRepoStub{domainCounts: map[string]int{"custom.company": 1}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil, nil)
 
-	_, _, err := svc.Register(context.Background(), "second@sub.custom.example", "Password123")
+	_, _, err := svc.Register(context.Background(), "second@sub.custom.company", "Password123")
 	require.ErrorIs(t, err, ErrEmailDomainRegistrationLimit)
 }
 
 // 域名限量注册开关默认关闭：白名单外域名保持 PR5423 之前的严格拒绝语义，
 // 即使该域名下还没有任何账户也不放行。
 func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaDisabledByDefault(t *testing.T) {
-	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.example": 0}}
+	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.company": 0}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
-		SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist: `["@mailbox.com"]`,
 	}, nil, nil)
 
-	_, _, err := svc.Register(context.Background(), "first@custom.example", "Password123")
+	_, _, err := svc.Register(context.Background(), "first@custom.company", "Password123")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 	appErr := infraerrors.FromError(err)
 	require.Equal(t, "EMAIL_SUFFIX_NOT_ALLOWED", appErr.Reason)
@@ -491,14 +491,14 @@ func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaDisabledByDefau
 }
 
 func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaExplicitlyDisabled(t *testing.T) {
-	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.example": 0}}
+	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.company": 0}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "false",
 	}, nil, nil)
 
-	_, _, err := svc.Register(context.Background(), "first@custom.example", "Password123")
+	_, _, err := svc.Register(context.Background(), "first@custom.company", "Password123")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 	require.Empty(t, repo.created)
 }
@@ -508,34 +508,34 @@ func TestAuthService_Register_WhitelistDomainAllowedWhenQuotaDisabled(t *testing
 	repo := &userRepoStub{nextID: 12}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
-		SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist: `["@mailbox.com"]`,
 	}, nil, nil)
 
-	_, user, err := svc.Register(context.Background(), "user@example.com", "Password123")
+	_, user, err := svc.Register(context.Background(), "user@mailbox.com", "Password123")
 	require.NoError(t, err)
 	require.Equal(t, int64(12), user.ID)
 	require.Zero(t, repo.domainLimitedCreates)
 }
 
 func TestAuthService_SendVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
+	repo := &userRepoStub{domainCounts: map[string]int{"custom.company": 0}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
-		SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist: `["@mailbox.com"]`,
 	}, nil, nil)
 
-	err := svc.SendVerifyCode(context.Background(), "user@custom.example")
+	err := svc.SendVerifyCode(context.Background(), "user@custom.company")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 }
 
 func TestAuthService_SendVerifyCodeAsync_NonWhitelistDomainRejectedWhenQuotaDisabled(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
+	repo := &userRepoStub{domainCounts: map[string]int{"custom.company": 0}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
-		SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist: `["@mailbox.com"]`,
 	}, nil, nil)
 
-	_, err := svc.SendVerifyCodeAsync(context.Background(), "user@custom.example")
+	_, err := svc.SendVerifyCodeAsync(context.Background(), "user@custom.company")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 }
 
@@ -546,7 +546,7 @@ func TestAuthService_Register_EmptyWhitelistAllowsAllDomains(t *testing.T) {
 		SettingKeyRegistrationEmailSuffixWhitelist: `[]`,
 	}, nil, nil)
 
-	_, _, err := svc.Register(context.Background(), "any@custom.example", "Password123")
+	_, _, err := svc.Register(context.Background(), "any@custom.company", "Password123")
 	require.NoError(t, err)
 }
 
@@ -554,10 +554,10 @@ func TestAuthService_Register_EmailSuffixAllowed(t *testing.T) {
 	repo := &userRepoStub{nextID: 8}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
-		SettingKeyRegistrationEmailSuffixWhitelist: `["example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist: `["mailbox.com"]`,
 	}, nil, nil)
 
-	_, user, err := service.Register(context.Background(), "user@example.com", "Password123")
+	_, user, err := service.Register(context.Background(), "user@mailbox.com", "Password123")
 	require.NoError(t, err)
 	require.NotNil(t, user)
 	require.Equal(t, int64(8), user.ID)
@@ -567,7 +567,7 @@ func TestAuthService_SendVerifyCode_EmailSuffixNotAllowed(t *testing.T) {
 	repo := &userRepoStub{domainCounts: map[string]int{"other.com": 1}}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com","@company.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com","@company.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil, nil)
 
@@ -578,26 +578,26 @@ func TestAuthService_SendVerifyCode_EmailSuffixNotAllowed(t *testing.T) {
 }
 
 func TestAuthService_SendVerifyCode_NonWhitelistDomainLimit(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
+	repo := &userRepoStub{domainCounts: map[string]int{"custom.company": 1}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil, nil)
 
-	err := svc.SendVerifyCode(context.Background(), "user@custom.example")
+	err := svc.SendVerifyCode(context.Background(), "user@custom.company")
 	require.ErrorIs(t, err, ErrEmailDomainRegistrationLimit)
 }
 
 func TestAuthService_SendVerifyCodeAsync_NonWhitelistDomainLimit(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
+	repo := &userRepoStub{domainCounts: map[string]int{"custom.company": 1}}
 	svc := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:                 "true",
-		SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
+		SettingKeyRegistrationEmailSuffixWhitelist:    `["@mailbox.com"]`,
 		SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil, nil)
 
-	_, err := svc.SendVerifyCodeAsync(context.Background(), "user@custom.example")
+	_, err := svc.SendVerifyCodeAsync(context.Background(), "user@custom.company")
 	require.ErrorIs(t, err, ErrEmailDomainRegistrationLimit)
 }
 

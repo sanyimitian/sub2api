@@ -1078,7 +1078,7 @@ func TestExchangePendingOAuthCompletionInvitationRequiredFalseFalsePersistsDecis
 }
 
 func TestCreateOIDCOAuthAccountCreatesUserBindsIdentityAndConsumesSession(t *testing.T) {
-	handler, client := newOAuthPendingFlowTestHandlerWithEmailVerification(t, false, "fresh@example.com", "246810")
+	handler, client := newOAuthPendingFlowTestHandlerWithEmailVerification(t, false, "fresh@mailbox.com", "246810")
 	ctx := context.Background()
 
 	session, err := client.PendingAuthSession.Create().
@@ -1098,7 +1098,7 @@ func TestCreateOIDCOAuthAccountCreatesUserBindsIdentityAndConsumesSession(t *tes
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"fresh@example.com","verify_code":"246810","password":"Secret-123","adopt_display_name":false,"adopt_avatar":false}`)
+	body := bytes.NewBufferString(`{"email":"fresh@mailbox.com","verify_code":"246810","password":"Secret-123","adopt_display_name":false,"adopt_avatar":false}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
@@ -1117,7 +1117,7 @@ func TestCreateOIDCOAuthAccountCreatesUserBindsIdentityAndConsumesSession(t *tes
 	require.NotEmpty(t, payload["refresh_token"])
 	require.Equal(t, "Bearer", payload["token_type"])
 
-	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("fresh@example.com")).Only(ctx)
+	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("fresh@mailbox.com")).Only(ctx)
 	require.NoError(t, err)
 	require.Equal(t, service.StatusActive, createdUser.Status)
 
@@ -1140,7 +1140,7 @@ func TestCreateOIDCOAuthAccountAppliesPromoCodeFromPendingSession(t *testing.T) 
 	promoRepo := newOAuthPendingFlowPromoRepoStub("WELCOME2024", 25)
 	emailCache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			"promo@example.com": {
+			"promo@mailbox.com": {
 				Code:      "246810",
 				CreatedAt: time.Now().UTC(),
 				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1170,7 +1170,7 @@ func TestCreateOIDCOAuthAccountAppliesPromoCodeFromPendingSession(t *testing.T) 
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"promo@example.com","verify_code":"246810","password":"Secret-123"}`)
+	body := bytes.NewBufferString(`{"email":"promo@mailbox.com","verify_code":"246810","password":"Secret-123"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
@@ -1183,7 +1183,7 @@ func TestCreateOIDCOAuthAccountAppliesPromoCodeFromPendingSession(t *testing.T) 
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, []string{"WELCOME2024"}, promoRepo.applyCalls)
-	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("promo@example.com")).Only(ctx)
+	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("promo@mailbox.com")).Only(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 25.0, createdUser.Balance)
 	require.Len(t, promoRepo.usages, 1)
@@ -1194,7 +1194,7 @@ func TestCreateOIDCOAuthAccountWithoutPromoCodeDoesNotApplyPromo(t *testing.T) {
 	promoRepo := newOAuthPendingFlowPromoRepoStub("WELCOME2024", 25)
 	emailCache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			"no-promo@example.com": {
+			"no-promo@mailbox.com": {
 				Code:      "246810",
 				CreatedAt: time.Now().UTC(),
 				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1223,7 +1223,7 @@ func TestCreateOIDCOAuthAccountWithoutPromoCodeDoesNotApplyPromo(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"no-promo@example.com","verify_code":"246810","password":"Secret-123"}`)
+	body := bytes.NewBufferString(`{"email":"no-promo@mailbox.com","verify_code":"246810","password":"Secret-123"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
@@ -1236,7 +1236,7 @@ func TestCreateOIDCOAuthAccountWithoutPromoCodeDoesNotApplyPromo(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Empty(t, promoRepo.applyCalls)
-	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("no-promo@example.com")).Only(ctx)
+	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("no-promo@mailbox.com")).Only(ctx)
 	require.NoError(t, err)
 	require.Zero(t, createdUser.Balance)
 }
@@ -1245,7 +1245,7 @@ func TestCreateOIDCOAuthAccountDoesNotApplyPromoWhenDisabled(t *testing.T) {
 	promoRepo := newOAuthPendingFlowPromoRepoStub("WELCOME2024", 25)
 	emailCache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			"promo-disabled@example.com": {
+			"promo-disabled@mailbox.com": {
 				Code:      "246810",
 				CreatedAt: time.Now().UTC(),
 				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1275,7 +1275,7 @@ func TestCreateOIDCOAuthAccountDoesNotApplyPromoWhenDisabled(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"promo-disabled@example.com","verify_code":"246810","password":"Secret-123"}`)
+	body := bytes.NewBufferString(`{"email":"promo-disabled@mailbox.com","verify_code":"246810","password":"Secret-123"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
@@ -1288,7 +1288,7 @@ func TestCreateOIDCOAuthAccountDoesNotApplyPromoWhenDisabled(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Empty(t, promoRepo.applyCalls)
-	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("promo-disabled@example.com")).Only(ctx)
+	createdUser, err := client.User.Query().Where(dbuser.EmailEQ("promo-disabled@mailbox.com")).Only(ctx)
 	require.NoError(t, err)
 	require.Zero(t, createdUser.Balance)
 }
@@ -1707,11 +1707,11 @@ func TestLogoutClearsPendingOAuthAndBindCookies(t *testing.T) {
 }
 
 func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T) {
-	handler, client := newOAuthPendingFlowTestHandlerWithEmailVerification(t, true, "fresh@example.com", "246810")
+	handler, client := newOAuthPendingFlowTestHandlerWithEmailVerification(t, true, "fresh@mailbox.com", "246810")
 	ctx := context.Background()
 
 	conflictOwner, err := client.User.Create().
-		SetEmail("owner@example.com").
+		SetEmail("owner@mailbox.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
 		SetRole(service.RoleUser).
@@ -1753,7 +1753,7 @@ func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"fresh@example.com","verify_code":"246810","password":"Secret-123","invitation_code":"INVITE123"}`)
+	body := bytes.NewBufferString(`{"email":"fresh@mailbox.com","verify_code":"246810","password":"Secret-123","invitation_code":"INVITE123"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
@@ -1766,7 +1766,7 @@ func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T
 
 	require.Equal(t, http.StatusConflict, recorder.Code)
 
-	userCount, err := client.User.Query().Where(dbuser.EmailEQ("fresh@example.com")).Count(ctx)
+	userCount, err := client.User.Query().Where(dbuser.EmailEQ("fresh@mailbox.com")).Count(ctx)
 	require.NoError(t, err)
 	require.Zero(t, userCount)
 
@@ -1786,7 +1786,7 @@ func TestCreateOIDCOAuthAccountRollsBackPostBindFailureBeforeIdentityCanCommit(t
 		emailVerifyEnabled: true,
 		emailCache: &oauthPendingFlowEmailCacheStub{
 			verificationCodes: map[string]*service.VerificationCodeData{
-				"fresh@example.com": {
+				"fresh@mailbox.com": {
 					Code:      "246810",
 					CreatedAt: time.Now().UTC(),
 					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1821,7 +1821,7 @@ func TestCreateOIDCOAuthAccountRollsBackPostBindFailureBeforeIdentityCanCommit(t
 		pendingOAuthCreateAccountPreCommitHook = nil
 	})
 
-	body := bytes.NewBufferString(`{"email":"fresh@example.com","verify_code":"246810","password":"Secret-123"}`)
+	body := bytes.NewBufferString(`{"email":"fresh@mailbox.com","verify_code":"246810","password":"Secret-123"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
@@ -1834,7 +1834,7 @@ func TestCreateOIDCOAuthAccountRollsBackPostBindFailureBeforeIdentityCanCommit(t
 
 	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 
-	userCount, err := client.User.Query().Where(dbuser.EmailEQ("fresh@example.com")).Count(ctx)
+	userCount, err := client.User.Query().Where(dbuser.EmailEQ("fresh@mailbox.com")).Count(ctx)
 	require.NoError(t, err)
 	require.Zero(t, userCount)
 
@@ -3102,7 +3102,16 @@ type oauthPendingFlowUserRepo struct {
 
 var _ service.RegistrationEmailDomainRepository = (*oauthPendingFlowUserRepo)(nil)
 
+func (r *oauthPendingFlowUserRepo) CheckRegistrationIPLimit(context.Context, string) error {
+	return r.options.registrationIPError
+}
+
+func (r *oauthPendingFlowUserRepo) ReleaseRegistrationIP(context.Context, int64) error {
+	return nil
+}
+
 type oauthPendingFlowUserRepoOptions struct {
+	registrationIPError                 error
 	rejectDeleteWhileAuthIdentityExists bool
 }
 
@@ -3229,8 +3238,12 @@ func (r *oauthPendingFlowUserRepo) UpdateUserLastActiveAt(ctx context.Context, u
 }
 
 func (r *oauthPendingFlowUserRepo) Delete(ctx context.Context, id int64) error {
+	client := r.client
+	if tx := dbent.TxFromContext(ctx); tx != nil {
+		client = tx.Client()
+	}
 	if r.options.rejectDeleteWhileAuthIdentityExists {
-		count, err := r.client.AuthIdentity.Query().Where(authidentity.UserIDEQ(id)).Count(ctx)
+		count, err := client.AuthIdentity.Query().Where(authidentity.UserIDEQ(id)).Count(ctx)
 		if err != nil {
 			return err
 		}
@@ -3238,7 +3251,7 @@ func (r *oauthPendingFlowUserRepo) Delete(ctx context.Context, id int64) error {
 			return errors.New("cannot delete user while auth identities still exist")
 		}
 	}
-	return r.client.User.DeleteOneID(id).Exec(ctx)
+	return client.User.DeleteOneID(id).Exec(ctx)
 }
 
 func (r *oauthPendingFlowUserRepo) GetUserAvatar(ctx context.Context, userID int64) (*service.UserAvatar, error) {

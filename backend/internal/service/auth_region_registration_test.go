@@ -26,19 +26,19 @@ func TestLoginRegionRegistrationHasNoSideEffects(t *testing.T) {
 		run  func(context.Context, *AuthService) (any, *User, error)
 	}{
 		{"email", func(ctx context.Context, s *AuthService) (any, *User, error) {
-			return s.RegisterWithVerification(ctx, "region-signup@example.com", "Password123", "246810", "", "REGION-INVITE", "")
+			return s.RegisterWithVerification(ctx, "region-signup@mailbox.com", "Password123", "246810", "", "REGION-INVITE", "")
 		}},
 		{"legacy_oauth", func(ctx context.Context, s *AuthService) (any, *User, error) {
-			return s.LoginOrRegisterOAuth(ctx, "region-signup@example.com", "region")
+			return s.LoginOrRegisterOAuth(ctx, "region-signup@mailbox.com", "region")
 		}},
 		{"oauth_token_pair", func(ctx context.Context, s *AuthService) (any, *User, error) {
-			return s.LoginOrRegisterOAuthWithTokenPairAndPromoCode(ctx, "region-signup@example.com", "region", "REGION-INVITE", "", "", "oidc")
+			return s.LoginOrRegisterOAuthWithTokenPairAndPromoCode(ctx, "region-signup@mailbox.com", "region", "REGION-INVITE", "", "", "oidc")
 		}},
 		{"oauth_local_email", func(ctx context.Context, s *AuthService) (any, *User, error) {
-			return s.RegisterOAuthEmailAccount(ctx, "region-signup@example.com", "Password123", "246810", "REGION-INVITE", "oidc")
+			return s.RegisterOAuthEmailAccount(ctx, "region-signup@mailbox.com", "Password123", "246810", "REGION-INVITE", "oidc")
 		}},
 		{"oauth_verified_email", func(ctx context.Context, s *AuthService) (any, *User, error) {
-			return s.RegisterVerifiedOAuthEmailAccount(ctx, "region-signup@example.com", "Password123", "REGION-INVITE", "google")
+			return s.RegisterVerifiedOAuthEmailAccount(ctx, "region-signup@mailbox.com", "Password123", "REGION-INVITE", "google")
 		}},
 	}
 	for _, scenario := range []struct {

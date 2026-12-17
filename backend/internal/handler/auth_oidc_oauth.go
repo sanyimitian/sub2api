@@ -1279,8 +1279,8 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 		readOAuthPromoCode(c),
 	)
 	if err != nil {
-		// 地区限制是明确的登录结果，不能当成快捷路径失败后继续创建待完成会话。
-		if service.IsLoginRegionError(err) {
+		// 地区限制和 IP 注册上限均为明确的拒绝结果，不再创建待完成会话。
+		if service.IsLoginRegionError(err) || errors.Is(err, service.ErrRegistrationIPLimit) {
 			clearOAuthPendingSessionCookie(c, isRequestHTTPS(c))
 			clearOAuthPendingBrowserCookie(c, isRequestHTTPS(c))
 			redirectOAuthError(c, frontendCallback, "login_blocked", infraerrors.Reason(err), infraerrors.Message(err))

@@ -41,6 +41,9 @@ func (s *AuthService) SendPendingOAuthVerifyCode(ctx context.Context, email stri
 	if s == nil || s.emailService == nil {
 		return nil, ErrServiceUnavailable
 	}
+	if err := s.checkRegistrationAccess(ctx, email); err != nil {
+		return nil, err
+	}
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
 		return nil, err
 	}
@@ -127,6 +130,9 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 	if isReservedEmail(email) {
 		return nil, nil, ErrEmailReserved
 	}
+	if err := s.checkRegistrationAccess(ctx, email); err != nil {
+		return nil, nil, err
+	}
 	if err := s.VerifyOAuthEmailCode(ctx, email, verifyCode); err != nil {
 		slog.Error("oauth email register: verify code failed", "email", email, "error", err.Error())
 		return nil, nil, err
@@ -160,6 +166,8 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 	grantPlan := s.resolveSignupGrantPlan(ctx, signupSource)
 
 	user := &User{
+		RegistrationIPHash: registrationIPHash(ctx),
+
 		Email:        email,
 		PasswordHash: hashedPassword,
 		Role:         RoleUser,
@@ -173,6 +181,8 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return nil, nil, ErrEmailExists
+		case errors.Is(err, ErrRegistrationIPLimit):
+			return nil, nil, ErrRegistrationIPLimit
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
 		default:
@@ -222,6 +232,9 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 	if isReservedEmail(email) {
 		return nil, nil, ErrEmailReserved
 	}
+	if err := s.checkRegistrationAccess(ctx, email); err != nil {
+		return nil, nil, err
+	}
 	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
 		return nil, nil, err
 	}
@@ -250,6 +263,8 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 		defaultRPMLimit = s.settingService.GetDefaultUserRPMLimit(ctx)
 	}
 	user := &User{
+		RegistrationIPHash: registrationIPHash(ctx),
+
 		Email:        email,
 		PasswordHash: hashedPassword,
 		Role:         RoleUser,
@@ -264,6 +279,8 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return nil, nil, ErrEmailExists
+		case errors.Is(err, ErrRegistrationIPLimit):
+			return nil, nil, ErrRegistrationIPLimit
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
 		default:
@@ -318,11 +335,32 @@ func (s *AuthService) RollbackOAuthEmailAccountCreation(ctx context.Context, use
 	if s == nil || s.userRepo == nil || userID <= 0 {
 		return ErrServiceUnavailable
 	}
+	if s.entClient == nil || dbent.TxFromContext(ctx) != nil {
+		return s.rollbackOAuthEmailAccountCreation(ctx, userID, invitationCode)
+	}
+	// 账号可能已经提交。即使浏览器断开，也要一起回滚邀请码、账号和 IP 名额。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	tx, err := s.entClient.Tx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin oauth registration rollback: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.rollbackOAuthEmailAccountCreation(dbent.NewTxContext(ctx, tx), userID, invitationCode); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *AuthService) rollbackOAuthEmailAccountCreation(ctx context.Context, userID int64, invitationCode string) error {
 	if err := s.restoreOAuthRegistrationInvitation(ctx, invitationCode, userID); err != nil {
 		return err
 	}
 	if err := s.userRepo.Delete(ctx, userID); err != nil {
 		return fmt.Errorf("delete created oauth user: %w", err)
+	}
+	if repo, ok := s.userRepo.(RegistrationIPRepository); ok {
+		return repo.ReleaseRegistrationIP(ctx, userID)
 	}
 	return nil
 }
