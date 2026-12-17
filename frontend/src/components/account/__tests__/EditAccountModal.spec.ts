@@ -357,6 +357,34 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it('saves and disables upstream streaming while retaining unrelated settings', async () => {
+    const account = buildAccount()
+    account.extra = { preserved_setting: 'keep' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="edit-openai-force-upstream-stream"]').setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      openai_force_upstream_stream: true, preserved_setting: 'keep'
+    })
+    wrapper.unmount()
+
+    account.extra = { openai_force_upstream_stream: true, preserved_setting: 'keep' }
+    updateAccountMock.mockClear()
+    const reopened = mountModal(account)
+    const checkbox = reopened.get<HTMLInputElement>('[data-testid="edit-openai-force-upstream-stream"]')
+    expect(checkbox.element.checked).toBe(true)
+    await checkbox.setValue(false)
+    await reopened.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra?.openai_force_upstream_stream).toBe(false)
+    expect(extra?.preserved_setting).toBe('keep')
+    reopened.unmount()
+  })
+
   it('loads and disables upstream gzip without changing other account settings', async () => {
     const account = buildAccount()
     account.extra = { openai_request_gzip: true, preserved_setting: 'keep' }

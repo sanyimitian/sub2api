@@ -1622,6 +1622,7 @@ export interface OpenAICompactState {
 }
 
 export interface OpenAIResponsesState {
+  openai_force_upstream_stream?: boolean
   openai_responses_mode?: OpenAIResponsesMode
   openai_responses_supported?: boolean
 }

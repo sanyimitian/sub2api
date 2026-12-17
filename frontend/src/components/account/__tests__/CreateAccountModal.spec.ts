@@ -300,6 +300,21 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
+  it('can opt a new OpenAI API key account into upstream streaming', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    const checkbox = wrapper.get<HTMLInputElement>('[data-testid="create-openai-force-upstream-stream"]')
+    expect(checkbox.element.checked).toBe(false)
+    await checkbox.setValue(true)
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('streaming upstream')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('synthetic-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_force_upstream_stream).toBe(true)
+    wrapper.unmount()
+  })
+
   it('sets month and year expiry presets without submitting the account form', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-01-31T12:34:00'))

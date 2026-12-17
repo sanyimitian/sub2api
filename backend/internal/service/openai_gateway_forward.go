@@ -1568,6 +1568,14 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		return nil, err
 	}
 
+	// Change only the outgoing body; isStream and Forward's reqStream retain
+	// the client's requested response format, accounting and session behavior.
+	streamBody, streamErr := forceOpenAIUpstreamStreamBody(account, c, body)
+	if streamErr != nil {
+		return nil, streamErr
+	}
+	body = streamBody
+
 	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -1681,6 +1689,9 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 
 	// 账号级请求头覆写（仅 openai api_key 账号启用时生效；OAuth 路径 no-op）
 	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	if shouldForceOpenAIUpstreamStream(account, c) {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	applyOpenCodeSessionHeader(c, account, targetURL, req.Header, body, openCodeSessionHintBody(promptCacheKey))
 	applyOpenAIPreparedSessionHeaders(c, req.Header)
 	// x-codex-beta-features：按真实 Codex 的会话级行为补注（在账号级覆写之后，

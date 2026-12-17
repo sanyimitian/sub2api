@@ -3450,6 +3450,24 @@
         class="flex items-start gap-2 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <input
+          v-model="openaiForceUpstreamStreamEnabled"
+          type="checkbox"
+          data-testid="create-openai-force-upstream-stream"
+          class="mt-1 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+        />
+        <span class="text-sm">
+          {{ t('admin.accounts.openai.forceUpstreamStream') }}
+          <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.openai.forceUpstreamStreamDesc') }}
+          </span>
+        </span>
+      </label>
+
+      <label
+        v-if="form.platform === 'openai' && accountCategory === 'apikey'"
+        class="flex items-start gap-2 border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <input
           v-model="openaiRequestGzipEnabled"
           type="checkbox"
           data-testid="create-openai-request-gzip"
@@ -5061,6 +5079,7 @@ const interceptWarmupRequests = ref(false)
 const autoPauseOnExpired = ref(true)
 const openaiPassthroughEnabled = ref(false)
 const openaiRequestGzipEnabled = ref(false)
+const openaiForceUpstreamStreamEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
@@ -5586,6 +5605,7 @@ watch(
     if (newPlatform !== 'openai') {
       openaiPassthroughEnabled.value = false
       openaiRequestGzipEnabled.value = false
+      openaiForceUpstreamStreamEnabled.value = false
       openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false
       openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
@@ -6062,6 +6082,7 @@ const resetForm = () => {
   autoPauseOnExpired.value = true
   openaiPassthroughEnabled.value = false
   openaiRequestGzipEnabled.value = false
+  openaiForceUpstreamStreamEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = true
@@ -6142,6 +6163,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     extra.openai_request_gzip = true
   } else {
     delete extra.openai_request_gzip
+  }
+  if (accountCategory.value === 'apikey' && openaiForceUpstreamStreamEnabled.value) {
+    extra.openai_force_upstream_stream = true
+  } else {
+    delete extra.openai_force_upstream_stream
   }
   if (accountCategory.value === 'oauth-based') {
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value

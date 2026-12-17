@@ -724,6 +724,15 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if input.Type != "" {
 			effectiveType = input.Type
 		}
+		// Partial extra updates and older admin pages may omit this opt-in.
+		// Preserve it unless the client explicitly sends a new boolean value.
+		if account.IsOpenAIApiKey() && effectiveType == AccountTypeAPIKey {
+			if _, provided := input.Extra[OpenAIForceUpstreamStreamExtraKey]; !provided {
+				if current, exists := account.Extra[OpenAIForceUpstreamStreamExtraKey].(bool); exists {
+					normalizedExtra[OpenAIForceUpstreamStreamExtraKey] = current
+				}
+			}
+		}
 		normalizedExtra, err = normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(account.Platform, effectiveType, normalizedExtra)
 		if err != nil {
 			return nil, err

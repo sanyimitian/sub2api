@@ -1844,7 +1844,7 @@ func openAICacheCreationTTLTokensFromUsage(value gjson.Result, aggregate int) (i
 }
 
 func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
-	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
+	body, err := s.readOpenAINonStreamingResponseBody(resp, c, account)
 	if err != nil {
 		return nil, err
 	}
@@ -1942,7 +1942,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	// on the upstream response would make clients parse the JSON as SSE.
 	// Set the header explicitly: c.Data keeps an existing Content-Type that
 	// WriteFilteredHeaders copied from the upstream.
-	if isEventStreamResponse(resp.Header) {
+	if isEventStreamResponse(resp.Header) || shouldForceOpenAIUpstreamStream(account, c) {
 		contentType = "application/json"
 		c.Writer.Header().Set("Content-Type", contentType)
 	}
@@ -2002,6 +2002,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 	if !ok && terminalOK {
 		finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
 	}
+	if ok && shouldForceOpenAIUpstreamStream(account, c) && !validOpenAIForcedStreamFinalResponse(finalResponse) {
+		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, "Upstream stream returned an invalid final response object")
+	}
 
 	usage := s.parseSSEUsageFromBody(bodyText)
 	if ok {
@@ -2041,6 +2044,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		restoredBody = restoreOpenAIResponsesInstructionsEchoInResponse(c, restoredBody)
 		body = ensureOpenAIResponseObjectCreatedAt(restoredBody)
 	} else {
+		if shouldForceOpenAIUpstreamStream(account, c) {
+			return nil, s.writeOpenAINonStreamingProtocolError(resp, c, "Upstream stream ended without a final response object")
+		}
 		if originalModel != mappedModel {
 			bodyText = s.replaceModelInSSEBody(bodyText, mappedModel, originalModel)
 		}

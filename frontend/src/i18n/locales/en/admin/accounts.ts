@@ -768,6 +768,8 @@ export default {
         baseUrlHint: 'Leave default for official OpenAI API',
         apiKeyHint: 'Your OpenAI API Key',
         requestGzip: 'Compress upstream requests (gzip)',
+        forceUpstreamStream: 'Force upstream streaming',
+        forceUpstreamStreamDesc: 'For upstreams that only accept streaming requests. Send streaming Responses upstream while returning a complete JSON response to non-streaming clients. Applies to HTTP Responses; Compact and WebSocket are unaffected.',
         requestGzipDesc: 'Compress larger JSON requests to reduce upload size while preserving the full context. Disabled by default; enable only when the upstream supports gzip request decoding.',
         oauthPassthrough: 'Auto passthrough (auth only)',
         oauthPassthroughDesc:

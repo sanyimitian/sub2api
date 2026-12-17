@@ -1711,6 +1711,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_ws_force_http",
 		"openai_responses_mode",
 		"openai_responses_supported",
+		service.OpenAIForceUpstreamStreamExtraKey,
 		// 备用会话领取先检查调度投影，再读取完整账号复核。遗漏开关会让
 		// 已启用的账号在首次过滤时全部被排除，池中已有会话也无法领取。
 		service.OpenAISessionPoolEnabledExtraKey,

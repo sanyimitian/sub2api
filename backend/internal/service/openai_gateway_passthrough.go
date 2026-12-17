@@ -605,6 +605,12 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		return nil, normalizeErr
 	}
 
+	streamBody, streamErr := forceOpenAIUpstreamStreamBody(account, c, body)
+	if streamErr != nil {
+		return nil, streamErr
+	}
+	body = streamBody
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -722,6 +728,9 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 
 	// 账号级请求头覆写（仅 openai api_key 账号启用时生效；OAuth 路径 no-op）
 	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	if shouldForceOpenAIUpstreamStream(account, c) {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	applyOpenCodeSessionHeader(c, account, targetURL, req.Header, body)
 	applyOpenAIPreparedSessionHeaders(c, req.Header)
 	// x-codex-beta-features：按真实 Codex 的会话级行为补注（在账号级覆写之后，
@@ -2687,7 +2696,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	originalModel string,
 	mappedModel string,
 ) (*openaiNonStreamingResultPassthrough, error) {
-	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
+	body, err := s.readOpenAINonStreamingResponseBody(resp, c, account)
 	if err != nil {
 		return nil, err
 	}
@@ -2719,8 +2728,11 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 		if _, usageOK := extractOpenAIUsageFromJSONBytes(body); !usageOK {
 			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 		}
-	} else if account != nil && account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
+	} else if account != nil && (account.Type == AccountTypeOAuth || shouldForceOpenAIUpstreamStream(account, c)) && bodyLooksLikeSSE {
 		return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+	}
+	if shouldForceOpenAIUpstreamStream(account, c) && !gjson.ValidBytes(body) {
+		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, "Upstream returned an invalid non-streaming response")
 	}
 
 	usage := &OpenAIUsage{}
@@ -2747,7 +2759,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	// on the upstream response would make clients parse the JSON as SSE.
 	// Set the header explicitly: c.Data keeps an existing Content-Type that
 	// writeOpenAIPassthroughResponseHeaders copied from the upstream.
-	if isEventStreamResponse(resp.Header) {
+	if isEventStreamResponse(resp.Header) || shouldForceOpenAIUpstreamStream(account, c) {
 		contentType = "application/json"
 		c.Writer.Header().Set("Content-Type", contentType)
 	}
@@ -2801,6 +2813,9 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 	if !ok && terminalOK {
 		finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
 	}
+	if ok && shouldForceOpenAIUpstreamStream(account, c) && !validOpenAIForcedStreamFinalResponse(finalResponse) {
+		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, "Upstream stream returned an invalid final response object")
+	}
 
 	usage := s.parseSSEUsageFromBody(bodyText)
 	if ok {
@@ -2830,6 +2845,9 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		restoredBody = restoreCodexToolNamesFromContext(c, restoredBody)
 		body = restoreOpenAIResponsesInstructionsEchoInResponse(c, restoredBody)
 	} else {
+		if shouldForceOpenAIUpstreamStream(account, c) {
+			return nil, s.writeOpenAINonStreamingProtocolError(resp, c, "Upstream stream ended without a final response object")
+		}
 		if originalModel != "" && mappedModel != "" && originalModel != mappedModel {
 			bodyText = s.replaceModelInSSEBody(bodyText, mappedModel, originalModel)
 		}
