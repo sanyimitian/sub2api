@@ -17,7 +17,7 @@ func TestStartHTTPServerServesInitialProbe(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = server.Close() })
 	starts := 0
-	serverErrors, err := startHTTPServer(server, func(addr net.Addr) {
+	serverErrors, err := startHTTPServer(server, nil, func(addr net.Addr) {
 		starts++
 		client := &http.Client{Timeout: 2 * time.Second}
 		resp, requestErr := client.Get("http://" + addr.String())
@@ -47,6 +47,33 @@ func TestStartHTTPServerServesInitialProbe(t *testing.T) {
 	}
 }
 
+func TestStartHTTPServerReusesInheritedListener(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	server := &http.Server{Addr: listener.Addr().String(), Handler: http.NotFoundHandler()}
+	defer server.Close()
+	var listening net.Addr
+	_, err = startHTTPServer(server, listener, func(addr net.Addr) { listening = addr })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listening == nil || listening.String() != listener.Addr().String() {
+		t.Fatalf("unexpected probe address: %v", listening)
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get("http://" + listening.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unexpected status: %d", resp.StatusCode)
+	}
+}
+
 func TestStartHTTPServerDoesNotStartProbesWhenBindFails(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -55,7 +82,7 @@ func TestStartHTTPServerDoesNotStartProbesWhenBindFails(t *testing.T) {
 	defer occupied.Close()
 	server := &http.Server{Addr: occupied.Addr().String()}
 	started := false
-	serverErrors, err := startHTTPServer(server, func(net.Addr) { started = true })
+	serverErrors, err := startHTTPServer(server, nil, func(net.Addr) { started = true })
 	if err == nil {
 		_ = server.Close()
 		t.Fatal("expected the occupied address to fail")

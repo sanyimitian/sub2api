@@ -5,16 +5,19 @@ import (
 	"net/http"
 )
 
-// startHTTPServer binds before starting background work that may call this
-// server. The listener can queue requests even before Serve's goroutine runs.
-func startHTTPServer(server *http.Server, onListening func(net.Addr)) (<-chan error, error) {
-	addr := server.Addr
-	if addr == "" {
-		addr = ":http"
-	}
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, err
+// startHTTPServer reuses the supervisor's listener or binds before starting
+// background work that may call this server.
+func startHTTPServer(server *http.Server, listener net.Listener, onListening func(net.Addr)) (<-chan error, error) {
+	if listener == nil {
+		addr := server.Addr
+		if addr == "" {
+			addr = ":http"
+		}
+		var err error
+		listener, err = net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
 	}
 	serverErrors := make(chan error, 1)
 	go func() {

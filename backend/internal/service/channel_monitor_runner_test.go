@@ -298,7 +298,7 @@ func TestStart_ConcurrentCallsDoNotDuplicateProbes(t *testing.T) {
 }
 
 func TestProvideChannelMonitorRunnerDefersStart(t *testing.T) {
-	r := ProvideChannelMonitorRunner(nil, nil, nil)
+	r := ProvideChannelMonitorRunner(nil, nil, nil, nil)
 	t.Cleanup(r.Stop)
 	if r.started {
 		t.Fatal("constructing dependencies must not start probes before HTTP is listening")

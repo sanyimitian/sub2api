@@ -134,7 +134,7 @@ func (s *OpenAIGatewayService) readOpenAINonStreamingResponseBody(resp *http.Res
 	}
 	body, err := ReadUpstreamResponseBody(reader, s.cfg, c, openAITooLargeError)
 	if err != nil && !errors.Is(err, ErrUpstreamResponseBodyTooLarge) {
-		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, "Upstream stream disconnected before a final response")
+		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, account, nil, "Upstream stream disconnected before a final response")
 	}
 	return body, err
 }
