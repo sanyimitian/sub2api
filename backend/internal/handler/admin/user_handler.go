@@ -442,7 +442,7 @@ func (h *UserHandler) UpdateBalance(c *gin.Context) {
 		var user *service.User
 		var execErr error
 		if req.Operation == "add" && req.Balance >= 3 {
-			user, execErr = h.adminService.RecordManualRecharge(ctx, userID, req.Balance, req.Platform, req.Recipient, req.Notes)
+			user, execErr = h.adminService.RecordManualRecharge(ctx, receiptAdminID(c), userID, req.Balance, req.Platform, req.Recipient, req.Notes)
 		} else {
 			user, execErr = h.adminService.UpdateUserBalance(ctx, userID, req.Balance, req.Operation, req.Notes)
 		}
@@ -459,9 +459,58 @@ func (h *UserHandler) UpdateBalance(c *gin.Context) {
 	})
 }
 
+// API keys can act as the first admin, but cannot prove a recipient's identity.
+func receiptAdminID(c *gin.Context) int64 {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	role, _ := middleware.GetUserRoleFromContext(c)
+	if !ok || role != service.RoleAdmin || c.GetString("auth_method") != service.AuditAuthMethodJWT {
+		return 0
+	}
+	return subject.UserID
+}
+
+func (h *UserHandler) UpdateReceiptBindings(c *gin.Context) {
+	adminID := receiptAdminID(c)
+	if adminID <= 0 {
+		response.Forbidden(c, "请使用管理员账号登录")
+		return
+	}
+	var req struct {
+		Recipients []service.ReceiptBindingEdit `json:"recipients" binding:"required,len=3"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "无效的收款人配置")
+		return
+	}
+	if err := h.adminService.UpdateReceiptBindings(c.Request.Context(), adminID, req.Recipients); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"updated": true})
+}
+
+func (h *UserHandler) ConfirmManualRecharge(c *gin.Context) {
+	adminID := receiptAdminID(c)
+	if adminID <= 0 {
+		response.Forbidden(c, "请使用收款人本人的管理员账号登录")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "无效的充值记录 ID")
+		return
+	}
+	if err := h.adminService.ConfirmManualRecharge(c.Request.Context(), id, adminID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"id": id})
+}
+
 func (h *UserHandler) GetManualRechargeStats(c *gin.Context) {
 	page, pageSize := response.ParsePagination(c)
 	filter := service.ManualRechargeFilter{
+		ViewerID: receiptAdminID(c), ReceiptStatus: c.Query("receipt_status"),
 		Page: page, PageSize: pageSize, Platform: c.Query("platform"),
 		Recipient: c.Query("recipient"), Search: c.Query("search"),
 	}

@@ -22,7 +22,10 @@
       </div>
 
       <!-- Right: Announcements + Docs + Language + Subscriptions + Balance + User Dropdown -->
-      <div class="flex min-w-0 items-center gap-1 sm:gap-3">
+      <div
+        class="flex min-w-0 items-center gap-1 sm:gap-3"
+        :class="{ 'receipt-tools': authStore.isAdmin }"
+      >
         <!-- Public data shortcut: keep this discoverable without adding another
              primary navigation item to the admin sidebar. -->
         <router-link
@@ -33,6 +36,18 @@
           <Icon name="globe" size="sm" />
           <span class="hidden sm:inline">{{ t('publicTransit.nav') }}</span>
         </router-link>
+
+        <button
+          v-if="authStore.isAdmin"
+          type="button"
+          :aria-label="t('admin.users.receiptConfirmation')"
+          :title="t('admin.users.receiptConfirmation')"
+          class="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-dark-400 dark:hover:bg-dark-800"
+          @click="showReceipts = true"
+        >
+          <Icon name="checkCircle" size="sm" class="min-[390px]:hidden lg:block" />
+          <span class="hidden min-[390px]:inline">{{ t('admin.users.receiptConfirmation') }}</span>
+        </button>
 
         <!-- Announcement Bell -->
         <AnnouncementBell v-if="user" />
@@ -257,11 +272,15 @@
         </div>
       </div>
     </div>
+    <ReceiptConfirmationModal
+      v-if="authStore.isAdmin && showReceipts"
+      @close="showReceipts = false"
+    />
   </header>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -275,6 +294,8 @@ import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveRouteMetaKeys } from '@/router/title'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 
+const ReceiptConfirmationModal = defineAsyncComponent(() => import('@/components/admin/user/ReceiptConfirmationModal.vue'))
+const showReceipts = ref(false)
 const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
@@ -403,6 +424,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+@media (max-width: 360px) {
+  .receipt-tools {
+    gap: 0;
+  }
+  .receipt-tools > button,
+  .receipt-tools :deep(> div > button) {
+    padding-inline: 0.375rem;
+  }
+}
+
 .dropdown-enter-active,
 .dropdown-leave-active {
   transition: all 0.2s ease;

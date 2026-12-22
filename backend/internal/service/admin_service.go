@@ -22,7 +22,9 @@ type AdminService interface {
 	UpdateUser(ctx context.Context, id int64, input *UpdateUserInput) (*User, error)
 	DeleteUser(ctx context.Context, id int64) error
 	UpdateUserBalance(ctx context.Context, userID int64, balance float64, operation string, notes string) (*User, error)
-	RecordManualRecharge(ctx context.Context, userID int64, amount float64, platform, recipient, notes string) (*User, error)
+	RecordManualRecharge(ctx context.Context, operatorID, userID int64, amount float64, platform, recipient, notes string) (*User, error)
+	UpdateReceiptBindings(ctx context.Context, adminID int64, edits []ReceiptBindingEdit) error
+	ConfirmManualRecharge(ctx context.Context, id, adminID int64) error
 	GetManualRechargeStats(ctx context.Context, filter ManualRechargeFilter) (*ManualRechargeStats, error)
 	DeductManualRecharge(ctx context.Context, recipient string, amount float64, notes string, screenshot []byte, screenshotMIME string) error
 	GetManualRechargeScreenshot(ctx context.Context, id int64) ([]byte, string, error)

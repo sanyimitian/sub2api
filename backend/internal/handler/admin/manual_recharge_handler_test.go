@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -24,9 +25,9 @@ func (s *balanceRechargeRouteService) UpdateUserBalance(ctx context.Context, use
 	return s.stubAdminService.UpdateUserBalance(ctx, userID, amount, operation, notes)
 }
 
-func (s *balanceRechargeRouteService) RecordManualRecharge(ctx context.Context, userID int64, amount float64, platform, recipient, notes string) (*service.User, error) {
+func (s *balanceRechargeRouteService) RecordManualRecharge(ctx context.Context, operatorID, userID int64, amount float64, platform, recipient, notes string) (*service.User, error) {
 	s.recordedCalls++
-	return s.stubAdminService.RecordManualRecharge(ctx, userID, amount, platform, recipient, notes)
+	return s.stubAdminService.RecordManualRecharge(ctx, operatorID, userID, amount, platform, recipient, notes)
 }
 
 func TestManualRechargeAmountThreshold(t *testing.T) {
@@ -112,4 +113,43 @@ func TestManualRechargeDeductionRequiresNotesAndValidScreenshot(t *testing.T) {
 			require.Equal(t, tc.status, recorder.Code, recorder.Body.String())
 		})
 	}
+}
+
+type receiptRouteService struct {
+	*stubAdminService
+	actor, record int64
+}
+
+func (s *receiptRouteService) ConfirmManualRecharge(_ context.Context, id, adminID int64) error {
+	s.record, s.actor = id, adminID
+	return nil
+}
+
+func TestManualRechargeUsesAuthenticatedAdmin(t *testing.T) {
+	svc := &receiptRouteService{stubAdminService: newStubAdminService()}
+	h := NewUserHandler(svc, nil, nil, nil, nil, nil, nil)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 17})
+		c.Set(string(middleware.ContextKeyUserRole), c.Query("role"))
+		c.Set("auth_method", c.Query("method"))
+	})
+	r.POST("/:id/confirm", h.ConfirmManualRecharge)
+	r.PUT("/recipients", h.UpdateReceiptBindings)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"POST", "/7/confirm?role=admin&method=admin_api_key", 403},
+		{"PUT", "/recipients?role=admin&method=admin_api_key", 403},
+		{"POST", "/7/confirm?role=user&method=jwt", 403},
+		{"POST", "/0/confirm?role=admin&method=jwt", 400},
+		{"POST", "/7/confirm?role=admin&method=jwt", 200},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(`{"admin_id":99}`)))
+		require.Equal(t, tc.status, w.Code)
+	}
+	require.Equal(t, int64(17), svc.actor)
+	require.Equal(t, int64(7), svc.record)
 }

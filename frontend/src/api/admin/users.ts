@@ -192,7 +192,19 @@ export async function updateBalance(
 export type ManualRechargePlatform = 'wechat' | 'alipay' | 'other'
 export type ManualRechargeRecipient = '鹏' | '杰' | '翔'
 
+export interface ReceiptBinding {
+  recipient: ManualRechargeRecipient
+  email: string
+  updated_by: number | null
+  updated_at: string
+}
+
 export interface ManualRechargeRecord {
+  operator_id: number | null
+  receipt_status: 'pending' | 'manual' | 'auto' | 'legacy'
+  confirmed_by: number | null
+  confirmed_at: string | null
+  auto_confirm_at: string
   id: number
   user_id: number
   user_email: string
@@ -213,6 +225,8 @@ export interface ManualRechargeDeduction {
 }
 
 export interface ManualRechargeStats {
+  viewer_recipient: ManualRechargeRecipient | ''
+  recipients?: ReceiptBinding[]
   items: ManualRechargeRecord[]
   total: number
   amount: number
@@ -227,6 +241,7 @@ export interface ManualRechargeStats {
 }
 
 export interface ManualRechargeFilters {
+  receipt_status?: 'all' | 'pending' | 'credited'
   from?: string
   to?: string
   platform?: string
@@ -240,6 +255,16 @@ export interface ManualRechargeFilters {
 export async function getManualRechargeStats(filters: ManualRechargeFilters): Promise<ManualRechargeStats> {
   const { data } = await apiClient.get<ManualRechargeStats>('/admin/users/manual-recharges', { params: filters })
   return data
+}
+
+export async function confirmManualRecharge(id: number): Promise<void> {
+  await apiClient.post(`/admin/users/manual-recharges/${id}/confirm`)
+}
+
+export async function updateReceiptBindings(
+  recipients: { recipient: ManualRechargeRecipient; email: string; previous_email: string }[]
+): Promise<void> {
+  await apiClient.put('/admin/users/manual-recharges/recipients', { recipients })
 }
 
 export async function deductManualRecharge(input: {
@@ -514,6 +539,8 @@ export const usersAPI = {
   delete: deleteUser,
   updateBalance,
   getManualRechargeStats,
+  confirmManualRecharge,
+  updateReceiptBindings,
   deductManualRecharge,
   getManualRechargeScreenshot,
   updateConcurrency,

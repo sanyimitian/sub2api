@@ -281,6 +281,7 @@ func provideAppLifecycle(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) *AppLifecycle {
+	stopReceipts := service.StartManualRechargeConfirmations(entClient)
 	if openAIGateway != nil {
 		openAIGateway.SetConversationQualityJudge(conversationQualityJudge)
 		openAIGateway.StartOpenAISessionPool()
@@ -311,6 +312,10 @@ func provideAppLifecycle(
 	// Background schedulers & queue consumers that should stop as soon as a
 	// retiring worker begins draining (guarded by bgStopOnce so they never run twice).
 	backgroundSteps := []cleanupStep{
+		{"ManualRechargeConfirmations", func() error {
+			stopReceipts()
+			return nil
+		}},
 		{"DownstreamAutoRates", func() error {
 			if usageService != nil {
 				usageService.StopDownstreamAutoRates()

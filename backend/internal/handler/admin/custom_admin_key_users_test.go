@@ -37,7 +37,7 @@ func (s *scopedUserResponseService) UpdateUserBalance(context.Context, int64, fl
 	s.writes++
 	return s.user(), nil
 }
-func (s *scopedUserResponseService) RecordManualRecharge(context.Context, int64, float64, string, string, string) (*service.User, error) {
+func (s *scopedUserResponseService) RecordManualRecharge(context.Context, int64, int64, float64, string, string, string) (*service.User, error) {
 	s.writes++
 	return s.user(), nil
 }

@@ -22,6 +22,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('manual recharge deduction', () => {
+  it('does not present a cached balance as current after reopening fails', async () => {
+    const wrapper = mount(ManualRechargeStatsModal, {
+      props: { show: false },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' } } }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('$1,000.00')
+    await wrapper.setProps({ show: false })
+    mocks.getManualRechargeStats.mockRejectedValueOnce(new Error('offline'))
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('$1,000.00')
+    expect(wrapper.text()).toContain('admin.users.retryLoad')
+  })
+
   it('deducts from the recipient account with required notes and an optional screenshot', async () => {
     const wrapper = mount(ManualRechargeStatsModal, {
       props: { show: false },

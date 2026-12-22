@@ -43,6 +43,7 @@
           <span>{{ t('admin.users.rechargeTotalAmount') }} <strong class="ml-2 text-gray-900 dark:text-white">${{ money(stats.amount) }}</strong></span>
           <span>{{ t('admin.users.rechargeCount') }} <strong class="ml-2 text-gray-900 dark:text-white">{{ stats.total }}</strong></span>
           <span :title="t('admin.users.deductionFilterHint')">{{ t('admin.users.deductionTotal') }} <strong class="ml-2 text-gray-900 dark:text-white">${{ money(stats.deducted) }}</strong></span>
+          <p class="w-full text-xs text-gray-500 dark:text-gray-400">{{ t('admin.users.rechargeTotalsHint') }}</p>
         </div>
 
         <div class="grid gap-3 sm:grid-cols-3">
@@ -96,6 +97,7 @@
               <th class="py-2 pr-3 font-medium">{{ t('admin.users.receiptRecipient') }}</th>
               <th class="py-2 pr-3 text-right font-medium">{{ tab === 'recharges' ? t('admin.users.depositAmount') : t('admin.users.deductionAmount') }}</th>
               <th class="py-2 pr-3 font-medium">{{ t('admin.users.notes') }}</th>
+              <th v-if="tab === 'recharges'" class="py-2 font-medium">{{ t('admin.users.receiptState') }}</th>
               <th v-if="tab === 'deductions'" class="py-2 font-medium">{{ t('admin.users.screenshot') }}</th>
             </tr></thead>
             <tbody v-if="tab === 'recharges'">
@@ -103,6 +105,7 @@
                 <td class="py-2 pr-3 whitespace-nowrap">{{ dateTime(item.created_at) }}</td><td class="py-2 pr-3">{{ item.user_email }} <span class="text-gray-500">#{{ item.user_id }}</span></td>
                 <td class="py-2 pr-3">{{ platformLabel(item.platform) }}</td><td class="py-2 pr-3">{{ item.recipient }}</td>
                 <td class="py-2 pr-3 text-right tabular-nums">${{ money(item.amount) }}</td><td class="py-2 pr-3 break-words">{{ item.notes || '-' }}</td>
+                <td class="whitespace-nowrap py-2" :class="{ 'text-amber-600 dark:text-amber-400': item.receipt_status === 'pending' }">{{ t(`admin.users.receiptStates.${item.receipt_status}`) }}</td>
               </tr>
             </tbody>
             <tbody v-else>
@@ -177,10 +180,23 @@ async function load() {
     const data = await adminAPI.users.getManualRechargeStats({ from: dateStart(filters.from), to: dateEnd(filters.to), platform: filters.platform, recipient: filters.recipient, search: filters.search, page: page.value, deduction_page: deductionPage.value, page_size: 20 })
     if (sequence === requestSequence) stats.value = data
   } catch (error) {
-    if (sequence === requestSequence) { loadError.value = extractApiErrorMessage(error, t('admin.users.loadRechargeStatsFailed')); appStore.showError(loadError.value) }
+    if (sequence === requestSequence) {
+      stats.value = null
+      loadError.value = extractApiErrorMessage(error, t('admin.users.loadRechargeStatsFailed'))
+      appStore.showError(loadError.value)
+    }
   } finally { if (sequence === requestSequence) loading.value = false }
 }
-watch(() => props.show, show => { if (show) load(); else { requestSequence++; clearPreview(); deducting.value = null } })
+watch(() => props.show, show => {
+  if (show) {
+    void load()
+  } else {
+    requestSequence++
+    stats.value = null
+    clearPreview()
+    deducting.value = null
+  }
+}, { immediate: true })
 function applyFilters() { page.value = 1; deductionPage.value = 1; load() }
 function clearFilters() { Object.assign(filters, { from: '', to: '', platform: '', recipient: '', search: '' }); applyFilters() }
 function changePage(next: number) { if (tab.value === 'recharges') page.value = next; else deductionPage.value = next; load() }

@@ -369,6 +369,8 @@ func registerUserManagementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		users.GET("", h.Admin.User.List)
 		users.GET("/manual-recharges", h.Admin.User.GetManualRechargeStats)
+		users.POST("/manual-recharges/:id/confirm", h.Admin.User.ConfirmManualRecharge)
+		users.PUT("/manual-recharges/recipients", h.Admin.User.UpdateReceiptBindings)
 		users.POST("/manual-recharges/deductions", h.Admin.User.DeductManualRecharge)
 		users.GET("/manual-recharges/deductions/:id/screenshot", h.Admin.User.GetManualRechargeScreenshot)
 		users.GET("/:id", h.Admin.User.GetByID)

@@ -48,7 +48,7 @@ func (*scopedUserResponses) GetUserIncludeDeleted(context.Context, int64) (*serv
 func (*scopedUserResponses) UpdateUserBalance(context.Context, int64, float64, string, string) (*service.User, error) {
 	return scopedUserFixture(), nil
 }
-func (*scopedUserResponses) RecordManualRecharge(context.Context, int64, float64, string, string, string) (*service.User, error) {
+func (*scopedUserResponses) RecordManualRecharge(context.Context, int64, int64, float64, string, string, string) (*service.User, error) {
 	return scopedUserFixture(), nil
 }
 

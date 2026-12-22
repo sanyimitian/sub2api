@@ -204,8 +204,16 @@ func (s *stubAdminService) HasUserBalanceCredit(context.Context, int64) (bool, e
 	return true, nil
 }
 
-func (s *stubAdminService) RecordManualRecharge(ctx context.Context, userID int64, amount float64, platform, recipient, notes string) (*service.User, error) {
+func (s *stubAdminService) RecordManualRecharge(ctx context.Context, operatorID, userID int64, amount float64, platform, recipient, notes string) (*service.User, error) {
 	return s.UpdateUserBalance(ctx, userID, amount, "add", notes)
+}
+
+func (s *stubAdminService) UpdateReceiptBindings(context.Context, int64, []service.ReceiptBindingEdit) error {
+	return nil
+}
+
+func (s *stubAdminService) ConfirmManualRecharge(context.Context, int64, int64) error {
+	return nil
 }
 
 func (s *stubAdminService) GetManualRechargeStats(context.Context, service.ManualRechargeFilter) (*service.ManualRechargeStats, error) {
