@@ -7,6 +7,7 @@ import { defineStore } from 'pinia'
 import { clearDrawingCache } from '@/utils/drawingCache'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
+import { getStoredUserID } from '@/api/tokenRefresh'
 import type {
   User,
   LoginRequest,
@@ -22,6 +23,16 @@ const TOKEN_EXPIRES_AT_KEY = 'token_expires_at' // 存储过期时间戳而非�
 const PENDING_AUTH_SESSION_KEY = 'pending_auth_session'
 const AUTO_REFRESH_INTERVAL = 60 * 1000 // 60 seconds for user data refresh
 const TOKEN_REFRESH_BUFFER = 120 * 1000 // 120 seconds before expiry to refresh token
+
+function sessionChangedError() {
+  return Object.assign(new Error('Authentication session changed while refreshing.'), {
+    code: 'AUTH_SESSION_CHANGED'
+  })
+}
+
+function sessionChanged(error: unknown) {
+  return (error as { code?: string } | null)?.code === 'AUTH_SESSION_CHANGED'
+}
 
 type PendingAuthTokenField = 'pending_auth_token' | 'pending_oauth_token'
 
@@ -86,13 +97,17 @@ export const useAuthStore = defineStore('auth', () => {
   const pendingAuthSession = ref<PendingAuthSessionSummary | null>(null)
   let refreshIntervalId: ReturnType<typeof setInterval> | null = null
   let tokenRefreshTimeoutId: ReturnType<typeof setTimeout> | null = null
+  // Profile reads from the timer, dashboard and payments can finish out of order.
+  // Token rotation keeps the session, while login, restoration and logout replace it.
+  let sessionVersion = 0
+  let profileRequest = 0
+  let appliedProfileRequest = 0
   let userRefreshPromise: Promise<User> | null = null
-  let authSession = 0
 
-  function invalidateUserRefresh(): void {
+  function invalidateUserRefresh(): number {
     clearDrawingCache()
-    authSession++
     userRefreshPromise = null
+    return ++sessionVersion
   }
 
   // ==================== Computed ====================
@@ -131,7 +146,7 @@ export const useAuthStore = defineStore('auth', () => {
         tokenExpiresAt.value = savedExpiresAt ? parseInt(savedExpiresAt, 10) : null
 
         // Immediately refresh user data from backend (async, don't block)
-        refreshUser().catch((error) => {
+        refreshUser({ background: true }).catch((error) => {
           console.error('Failed to refresh user on init:', error)
         })
 
@@ -160,7 +175,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     refreshIntervalId = setInterval(() => {
       if (token.value) {
-        refreshUser().catch((error) => {
+        refreshUser({ background: true }).catch((error) => {
           console.error('Auto-refresh user failed:', error)
         })
       }
@@ -366,7 +381,7 @@ export const useAuthStore = defineStore('auth', () => {
    * @param newToken - 后端签发的 JWT access token
    */
   async function setToken(newToken: string): Promise<User> {
-    invalidateUserRefresh()
+    const session = invalidateUserRefresh()
     // Clear any previous state first (avoid mixing sessions)
     // Note: Don't clear localStorage here as OAuth callback may have set refresh_token
     stopAutoRefresh()
@@ -390,6 +405,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const userData = await refreshUser()
+      if (session !== sessionVersion) throw sessionChangedError()
       startAutoRefresh()
 
       // Start proactive token refresh if we have refresh token and expiry info
@@ -401,7 +417,9 @@ export const useAuthStore = defineStore('auth', () => {
       clearPendingAuthSession()
       return userData
     } catch (error) {
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      if (session === sessionVersion && !sessionChanged(error)) {
+        clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      }
       throw error
     }
   }
@@ -444,30 +462,41 @@ export const useAuthStore = defineStore('auth', () => {
    * @returns Promise resolving to the updated user
    * @throws Error if not authenticated or request fails
    */
-  async function refreshUser(): Promise<User> {
+  async function refreshUser(options?: { background?: boolean }): Promise<User> {
     if (!token.value) {
       throw new Error('Not authenticated')
     }
-    // Foreground events, polling and page actions share a request for this session.
-    if (userRefreshPromise) return userRefreshPromise
-    const request = fetchUserForSession(authSession)
-    userRefreshPromise = request
+
+    // Polling and focus events can share a read. Payment updates need a fresh one.
+    if (options?.background && userRefreshPromise) return userRefreshPromise
+    const pending = fetchUserForSession(sessionVersion)
+    userRefreshPromise = pending
     try {
-      return await request
+      return await pending
     } finally {
-      if (userRefreshPromise === request) userRefreshPromise = null
+      if (userRefreshPromise === pending) userRefreshPromise = null
     }
   }
 
   async function fetchUserForSession(session: number): Promise<User> {
+    const request = ++profileRequest
+    const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
     try {
       const response = await authAPI.getCurrentUser()
-      const { run_mode: _run_mode, ...userData } = response.data
-      // A request started before logout/account switching must not restore old data.
-      if (session !== authSession) return userData
+      const currentToken = localStorage.getItem(AUTH_TOKEN_KEY)
+      if (
+        session !== sessionVersion ||
+        (savedToken !== currentToken && (!currentToken || getStoredUserID() !== response.data.id))
+      ) {
+        throw sessionChangedError()
+      }
+      // A later request that failed does not supersede this successful read.
+      if (request < appliedProfileRequest && user.value) return user.value
+      appliedProfileRequest = request
       if (response.data.run_mode) {
         runMode.value = response.data.run_mode
       }
+      const { run_mode: _run_mode, ...userData } = response.data
       user.value = userData
 
       // Update localStorage
@@ -475,8 +504,13 @@ export const useAuthStore = defineStore('auth', () => {
 
       return userData
     } catch (error) {
-      // If refresh fails with 401, clear auth state
-      if (session === authSession && (error as { status?: number }).status === 401) {
+      // The HTTP interceptor reports a replaced session using a 401 as well.
+      if (
+        (error as { status?: number } | null)?.status === 401 &&
+        session === sessionVersion &&
+        request === profileRequest &&
+        !sessionChanged(error)
+      ) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error

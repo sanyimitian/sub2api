@@ -51,6 +51,17 @@ const fakeAuthResponse = {
   user: { ...fakeUser },
 }
 
+function delayProfile() {
+  type Profile = { data: typeof fakeUser & { run_mode?: 'standard' | 'simple' } }
+  let resolve!: (value: Profile) => void
+  let reject!: (error: unknown) => void
+  mockGetCurrentUser.mockReturnValueOnce(new Promise<Profile>((ok, fail) => {
+    resolve = ok
+    reject = fail
+  }))
+  return { resolve, reject }
+}
+
 describe('useAuthStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -345,53 +356,36 @@ describe('useAuthStore', () => {
   // --- refreshUser ---
 
   describe('refreshUser', () => {
-    it('合并并发刷新并同步最新余额，完成后可以再次刷新', async () => {
+    it('合并后台并发刷新并同步最新余额，完成后可以再次刷新', async () => {
       mockLogin.mockResolvedValue(fakeAuthResponse)
       const store = useAuthStore()
-      await store.login({ email: 'test@example.com', password: '123456' })
-      let resolve!: (value: { data: typeof fakeUser }) => void
-      mockGetCurrentUser.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-      const first = store.refreshUser()
-      const second = store.refreshUser()
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const first = store.refreshUser({ background: true })
+      const second = store.refreshUser({ background: true })
       expect(mockGetCurrentUser).toHaveBeenCalledTimes(1)
-      resolve({ data: { ...fakeUser, balance: 75 } })
+      delayed.resolve({ data: { ...fakeUser, balance: 75 } })
       await Promise.all([first, second])
       expect(store.user?.balance).toBe(75)
       expect(JSON.parse(localStorage.getItem('auth_user')!).balance).toBe(75)
       mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, balance: 60 } })
-      await store.refreshUser()
+      await store.refreshUser({ background: true })
       expect(mockGetCurrentUser).toHaveBeenCalledTimes(2)
       expect(store.user?.balance).toBe(60)
-    })
-
-    it('退出登录后丢弃仍在请求中的旧余额', async () => {
-      mockLogin.mockResolvedValue(fakeAuthResponse)
-      mockLogout.mockResolvedValue(undefined)
-      const store = useAuthStore()
-      await store.login({ email: 'test@example.com', password: '123456' })
-      let resolve!: (value: { data: typeof fakeUser }) => void
-      mockGetCurrentUser.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-      const pending = store.refreshUser()
-      await store.logout()
-      resolve({ data: { ...fakeUser, balance: 80 } })
-      await pending
-      expect(store.user).toBeNull()
-      expect(localStorage.getItem('auth_user')).toBeNull()
     })
 
     it('旧账号的未授权响应不会清除新登录账号', async () => {
       mockLogin.mockResolvedValue(fakeAuthResponse)
       const store = useAuthStore()
-      await store.login({ email: 'test@example.com', password: '123456' })
-      let reject!: (reason: unknown) => void
-      mockGetCurrentUser.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
-      const pending = store.refreshUser().catch(error => error)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const pending = store.refreshUser({ background: true })
       mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, access_token: 'other-token', user: fakeAdminUser })
       await store.login({ email: fakeAdminUser.email, password: '123456' })
       mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeAdminUser, balance: 42 } })
-      await store.refreshUser()
-      reject({ status: 401 })
-      await pending
+      await store.refreshUser({ background: true })
+      delayed.reject({ status: 401 })
+      await expect(pending).rejects.toMatchObject({ status: 401 })
       expect(store.user?.id).toBe(fakeAdminUser.id)
       expect(store.user?.balance).toBe(42)
       expect(store.token).toBe('other-token')
@@ -400,13 +394,120 @@ describe('useAuthStore', () => {
     it('刷新失败保留余额且后续可重试', async () => {
       mockLogin.mockResolvedValue(fakeAuthResponse)
       const store = useAuthStore()
-      await store.login({ email: 'test@example.com', password: '123456' })
+      await store.login({ email: fakeUser.email, password: '123456' })
       mockGetCurrentUser.mockRejectedValueOnce(new Error('offline'))
-      await expect(store.refreshUser()).rejects.toThrow('offline')
+      await expect(store.refreshUser({ background: true })).rejects.toThrow('offline')
       expect(store.user?.balance).toBe(100)
       mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, balance: 50 } })
-      await store.refreshUser()
+      await store.refreshUser({ background: true })
       expect(store.user?.balance).toBe(50)
+    })
+
+    it('定时刷新晚于充值后的刷新完成时，保留已更新的余额和运行模式', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const old = store.refreshUser({ background: true })
+      const paid = { ...fakeUser, balance: 120 }
+      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...paid, run_mode: 'standard' } })
+      await store.refreshUser()
+      delayed.resolve({ data: { ...fakeUser, run_mode: 'simple' } })
+
+      expect(await old).toEqual(paid)
+      expect(store.user).toEqual(paid)
+      expect(store.isSimpleMode).toBe(false)
+      expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(paid)
+    })
+
+    it('较新的刷新遇到网络错误时仍可应用之前成功的结果', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const old = store.refreshUser()
+      mockGetCurrentUser.mockRejectedValueOnce({ status: 503 })
+      await expect(store.refreshUser()).rejects.toMatchObject({ status: 503 })
+      delayed.resolve({ data: { ...fakeUser, balance: 80 } })
+      await old
+      expect(store.user?.balance).toBe(80)
+    })
+
+    it('旧请求的 401 不影响已成功刷新的用户，当前请求的 401 仍然退出', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const old = store.refreshUser()
+      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, balance: 110 } })
+      await store.refreshUser()
+      delayed.reject({ status: 401 })
+      await expect(old).rejects.toMatchObject({ status: 401 })
+      expect(store.user?.balance).toBe(110)
+
+      mockGetCurrentUser.mockRejectedValueOnce({ status: 401 })
+      await expect(store.refreshUser()).rejects.toMatchObject({ status: 401 })
+      expect(store.isAuthenticated).toBe(false)
+      expect(localStorage.getItem('auth_user')).toBeNull()
+    })
+
+    it('退出后不再写入旧请求返回的用户资料', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const old = store.refreshUser()
+      await store.logout()
+      delayed.resolve({ data: fakeUser })
+      await expect(old).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(store.user).toBeNull()
+      expect(localStorage.getItem('auth_user')).toBeNull()
+    })
+
+    it.each(['success', '401'])('新登录不能被旧 setToken 的 %s 响应覆盖或清除', async (result) => {
+      const store = useAuthStore()
+      const delayed = delayProfile()
+      const old = store.setToken('first')
+      mockLogin.mockResolvedValue({ ...fakeAuthResponse, user: fakeAdminUser })
+      await store.login({ email: fakeAdminUser.email, password: '123456' })
+      if (result === 'success') delayed.resolve({ data: fakeUser })
+      else delayed.reject({ status: 401 })
+      await expect(old).rejects.toBeDefined()
+      expect(store.user).toEqual(fakeAdminUser)
+      expect(store.token).toBe(fakeAuthResponse.access_token)
+      expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(fakeAdminUser)
+    })
+
+    it('拦截器报告其他标签页切换了登录时保留新会话', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const old = store.refreshUser()
+      localStorage.setItem('auth_token', 'another-session')
+      localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
+      delayed.reject({ status: 401, code: 'AUTH_SESSION_CHANGED' })
+      await expect(old).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(localStorage.getItem('auth_token')).toBe('another-session')
+      expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(fakeAdminUser)
+    })
+
+    it.each([true, false])('其他标签页更换令牌后仅接受同一用户的刷新数据，是否同一用户 %s', async (sameUser) => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: '123456' })
+      const delayed = delayProfile()
+      const old = store.refreshUser()
+      localStorage.setItem('auth_token', 'new-token')
+      localStorage.setItem('auth_user', JSON.stringify(sameUser ? fakeUser : fakeAdminUser))
+      delayed.resolve({ data: { ...fakeUser, balance: 125 } })
+      if (sameUser) {
+        await old
+        expect(store.user?.balance).toBe(125)
+      } else {
+        await expect(old).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+        expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(fakeAdminUser)
+      }
     })
 
     it('刷新用户数据并更新 localStorage', async () => {

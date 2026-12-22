@@ -68,7 +68,7 @@ function refreshUserOnReturn() {
   const now = Date.now()
   if (now - lastForegroundRefresh < 1000) return
   lastForegroundRefresh = now
-  authStore.refreshUser().catch((error) => {
+  authStore.refreshUser({ background: true }).catch((error) => {
     console.error('Failed to refresh user on return:', error)
   })
 }
