@@ -883,6 +883,7 @@ const adminNavItems = computed((): NavItem[] => {
       children: [
         { path: '/admin/intelligence-status', label: t('modelIdentification.intelligence'), icon: SignalIcon },
         { path: '/admin/model-benchmarks', label: t('modelIdentification.dilution'), icon: ChartIcon },
+        { path: '/admin/model-fingerprints', label: t('modelIdentification.fingerprint.title'), icon: ShieldIcon },
       ],
     },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },

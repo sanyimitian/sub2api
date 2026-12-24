@@ -148,6 +148,14 @@ func TestModelIdentificationRealAuthenticationBoundaries(t *testing.T) {
 		{"PUT", "/api/v1/admin/model-identification/plans/1"},
 		{"DELETE", "/api/v1/admin/model-identification/plans/1"},
 		{"POST", "/api/v1/admin/model-identification/plans/1/run"},
+		{"GET", "/api/v1/admin/model-fingerprints/targets"},
+		{"GET", "/api/v1/admin/model-fingerprints/runs"},
+		{"POST", "/api/v1/admin/model-fingerprints/runs"},
+		{"POST", "/api/v1/admin/model-fingerprints/runs/old/cancel"},
+		{"POST", "/api/v1/admin/model-fingerprints/plans"},
+		{"PUT", "/api/v1/admin/model-fingerprints/plans/1"},
+		{"DELETE", "/api/v1/admin/model-fingerprints/plans/1"},
+		{"POST", "/api/v1/admin/model-fingerprints/plans/1/run"},
 		{"GET", "/api/v1/admin/groups/all?include_inactive=true"},
 	}
 	for _, route := range routes {

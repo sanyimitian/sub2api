@@ -25,6 +25,12 @@ const routes: RouteRecordRaw[] = [
   { path: '/admin/model-identification', redirect: '/admin/intelligence-status', meta: { requiresAuth: true, requiresAdmin: true } },
   { path: '/model-identification', redirect: '/model-identification/degradation' },
   {
+    path: '/admin/model-fingerprints',
+    name: 'AdminModelFingerprints',
+    component: () => import('@/views/admin/ModelFingerprintsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'modelIdentification.fingerprint.title' }
+  },
+  {
     path: '/admin/model-benchmarks',
     name: 'AdminModelBenchmarks',
     component: () => import('@/views/admin/ModelBenchmarksView.vue'),

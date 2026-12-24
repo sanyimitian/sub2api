@@ -133,6 +133,15 @@ func RegisterAdminRoutes(
 		registerDegradationTestRoutes(admin, h)
 		registerModelIdentificationRoutes(admin, h)
 		registerModelBenchmarkRoutes(admin, h)
+		fingerprints := h.Admin.Fingerprint
+		admin.GET("/model-fingerprints/targets", fingerprints.Targets)
+		admin.GET("/model-fingerprints/runs", fingerprints.State)
+		admin.POST("/model-fingerprints/runs", fingerprints.Start)
+		admin.POST("/model-fingerprints/runs/:id/cancel", fingerprints.Cancel)
+		admin.POST("/model-fingerprints/plans", fingerprints.SavePlan)
+		admin.PUT("/model-fingerprints/plans/:id", fingerprints.SavePlan)
+		admin.DELETE("/model-fingerprints/plans/:id", fingerprints.DeletePlan)
+		admin.POST("/model-fingerprints/plans/:id/run", fingerprints.RunPlan)
 
 		// 渠道管理
 		registerChannelRoutes(admin, h)

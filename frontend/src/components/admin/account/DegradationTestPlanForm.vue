@@ -16,30 +16,7 @@
         </select>
         <p class="mt-1 text-xs text-gray-500">{{ t('admin.degradationTests.reasoningEffortHelp') }}</p>
       </div>
-      <div>
-        <label :for="`${formId}-mode`" class="mb-1 block text-sm font-medium">{{ t('admin.degradationTests.scheduleType') }}</label>
-        <select :id="`${formId}-mode`" v-model="scheduleMode" class="input w-full">
-          <option value="interval">{{ t('admin.degradationTests.interval') }}</option>
-          <option value="cron">{{ t('admin.degradationTests.cronExpression') }}</option>
-        </select>
-      </div>
-      <div v-if="scheduleMode === 'interval'" class="sm:col-span-2">
-        <label :for="`${formId}-interval`" class="mb-1 block text-sm font-medium">{{ t('admin.degradationTests.runEvery') }}</label>
-        <div class="flex gap-2">
-          <input :id="`${formId}-interval`" v-model.number="intervalValue" type="number" min="1" step="1" :max="intervalMaximum" class="input min-w-0 flex-1" required>
-          <select v-model="intervalUnit" class="input w-32" :aria-label="t('admin.degradationTests.intervalUnit')">
-            <option value="m">{{ t('admin.degradationTests.minutes') }}</option>
-            <option value="h">{{ t('admin.degradationTests.hours') }}</option>
-            <option value="d">{{ t('admin.degradationTests.days') }}</option>
-          </select>
-        </div>
-        <p class="mt-1 text-xs text-gray-500">{{ t('admin.degradationTests.intervalHelp') }}</p>
-      </div>
-      <div v-else class="sm:col-span-2">
-        <label :for="`${formId}-cron`" class="mb-1 block text-sm font-medium">{{ t('admin.degradationTests.cronExpression') }}</label>
-        <input :id="`${formId}-cron`" v-model="form.cron_expression" class="input w-full font-mono" placeholder="*/30 * * * *" required maxlength="100">
-        <p class="mt-1 text-xs text-gray-500">{{ t('admin.degradationTests.cronHelp') }}</p>
-      </div>
+      <TestScheduleFields v-model="form.cron_expression" :form-id="formId" />
       <div class="sm:col-span-2">
         <div class="mb-1 flex items-center justify-between gap-2">
           <label :for="`${formId}-prompt`" class="text-sm font-medium">{{ t('admin.degradationTests.prompt') }}</label>
@@ -71,7 +48,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, reactive, ref } from 'vue'
+import { getCurrentInstance, reactive, ref } from 'vue'
+import TestScheduleFields from './TestScheduleFields.vue'
 import { useI18n } from 'vue-i18n'
 import Toggle from '@/components/common/Toggle.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
@@ -93,18 +71,13 @@ const emit = defineEmits<{ submit: [value: DegradationTestPlanFormValue]; cancel
 const { t } = useI18n()
 const reasoningEfforts: DegradationTestReasoningEffort[] = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 const formId = `degradation-test-${getCurrentInstance()?.uid ?? 'form'}`
-const initialInterval = props.initial?.cron_expression.match(/^@every\s+(\d+)(m|h)$/)
-const scheduleMode = ref<'interval' | 'cron'>(!props.initial || initialInterval ? 'interval' : 'cron')
-const intervalValue = ref(initialInterval ? Number(initialInterval[1]) : 30)
-const intervalUnit = ref(initialInterval?.[2] ?? 'm')
-const intervalMaximum = computed(() => intervalUnit.value === 'd' ? 30 : intervalUnit.value === 'h' ? 720 : 43200)
 const validationError = ref('')
 const timeoutMinutes = ref((props.initial?.timeout_seconds ?? 600) / 60)
 const form = reactive<DegradationTestPlanFormValue>({
   model_id: props.initial?.model_id ?? '',
   reasoning_effort: props.initial?.reasoning_effort ?? '',
   timeout_seconds: props.initial?.timeout_seconds ?? 600,
-  cron_expression: props.initial?.cron_expression ?? '*/30 * * * *',
+  cron_expression: props.initial?.cron_expression ?? '@every 30m',
   prompt: props.initial ? (props.initial.prompt ?? '') : DEFAULT_DEGRADATION_TEST_PROMPT,
   max_results: 24,
   enabled: props.initial?.enabled ?? true
@@ -117,16 +90,12 @@ function submit() {
     validationError.value = t('admin.degradationTests.invalidTimeout')
     return
   }
-  let expression = form.cron_expression.trim()
-  if (scheduleMode.value === 'interval') {
-    const value = Number(intervalValue.value)
-    if (!Number.isInteger(value) || value < 1 || value > intervalMaximum.value) {
-      validationError.value = t('admin.degradationTests.invalidInterval')
-      return
-    }
-    expression = `@every ${intervalUnit.value === 'd' ? value * 24 : value}${intervalUnit.value === 'd' ? 'h' : intervalUnit.value}`
+  const expression = form.cron_expression.trim()
+  if (!expression) {
+    validationError.value = t('admin.degradationTests.invalidInterval')
+    return
   }
-  if (!form.model_id.trim() || !form.prompt.trim() || !expression) {
+  if (!form.model_id.trim() || !form.prompt.trim()) {
     validationError.value = t('admin.degradationTests.invalidPlan')
     return
   }

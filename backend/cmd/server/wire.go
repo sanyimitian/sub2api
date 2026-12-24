@@ -160,6 +160,7 @@ func provideCleanup(
 	pluginManager *service.PluginManager,
 ) func() {
 	return provideAppLifecycle(
+		nil,
 		entClient,
 		rdb,
 		opsMetricsCollector,
@@ -222,6 +223,7 @@ func provideCleanup(
 }
 
 func provideAppLifecycle(
+	adminHandlers *handler.AdminHandlers,
 	entClient *ent.Client,
 	rdb *redis.Client,
 	opsMetricsCollector *service.OpsMetricsCollector,
@@ -282,6 +284,9 @@ func provideAppLifecycle(
 	pluginManager *service.PluginManager,
 ) *AppLifecycle {
 	stopReceipts := service.StartManualRechargeConfirmations(entClient)
+	if adminHandlers != nil && adminHandlers.Fingerprint != nil {
+		adminHandlers.Fingerprint.StartScheduler()
+	}
 	if openAIGateway != nil {
 		openAIGateway.SetConversationQualityJudge(conversationQualityJudge)
 		openAIGateway.StartOpenAISessionPool()
@@ -312,6 +317,12 @@ func provideAppLifecycle(
 	// Background schedulers & queue consumers that should stop as soon as a
 	// retiring worker begins draining (guarded by bgStopOnce so they never run twice).
 	backgroundSteps := []cleanupStep{
+		{"FingerprintScheduler", func() error {
+			if adminHandlers != nil && adminHandlers.Fingerprint != nil {
+				adminHandlers.Fingerprint.StopScheduler()
+			}
+			return nil
+		}},
 		{"ManualRechargeConfirmations", func() error {
 			stopReceipts()
 			return nil

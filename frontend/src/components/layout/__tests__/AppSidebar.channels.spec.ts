@@ -4,7 +4,9 @@ import { nextTick, reactive } from 'vue'
 import AppSidebar from '../AppSidebar.vue'
 
 const auth = reactive({ isAdmin: true, isSimpleMode: true })
+const route = reactive({ path: '/admin/channels/monitor' })
 const app = reactive({
+  sidebarCollapsed: false,
   sidebarScrollTop: 0,
   publicSettingsLoaded: true,
   cachedPublicSettings: {
@@ -22,7 +24,7 @@ vi.mock('@/stores', () => ({
 }))
 vi.mock('vue-router', async (importOriginal) => ({
   ...await importOriginal<typeof import('vue-router')>(),
-  useRoute: () => ({ path: '/admin/channels/monitor' }),
+  useRoute: () => route,
   useRouter: () => ({})
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -40,6 +42,7 @@ function renderLinks() {
 
 describe('channel navigation', () => {
   beforeEach(() => {
+    route.path = '/admin/channels/monitor'
     auth.isAdmin = true
     auth.isSimpleMode = true
     app.cachedPublicSettings = { available_channels_enabled: true, channel_monitor_enabled: true }
@@ -48,6 +51,14 @@ describe('channel navigation', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it.each([true, false])('limits model fingerprints to admins (admin=%s)', (isAdmin) => {
+    route.path = '/admin/model-fingerprints'
+    auth.isAdmin = isAdmin
+    auth.isSimpleMode = false
+    const links = renderLinks()
+    expect(links().includes('/admin/model-fingerprints')).toBe(isAdmin)
   })
 
   it.each([true, false])('honors both public switches independently in simple mode (admin=%s)', async (isAdmin) => {
