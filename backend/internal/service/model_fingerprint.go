@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type FingerprintRun struct {
 	Remaining     int                    `json:"remaining,omitempty"`
 	AccountID     int64                  `json:"account_id"`
 	AccountName   string                 `json:"account_name"`
+	Platform      string                 `json:"platform,omitempty"`
 	Model         string                 `json:"model"`
 	UpstreamModel string                 `json:"upstream_model"`
 	Expected      string                 `json:"expected"`
@@ -40,13 +42,28 @@ type FingerprintRun struct {
 	Candidates    []FingerprintCandidate `json:"candidates,omitempty"`
 }
 
+var fingerprintClaudeVersion = regexp.MustCompile(`^(claude-[a-z]+-[0-9]+)(?:[-.]([0-9]{1,2}))?(?:-[0-9]{8})?$`)
+
+func fingerprintModelName(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	match := fingerprintClaudeVersion.FindStringSubmatch(name)
+	if match == nil {
+		return name
+	}
+	if match[2] == "" {
+		return match[1]
+	}
+	return match[1] + "." + match[2]
+}
+
 func (run *FingerprintRun) classify(result *lmfpd.Analysis) {
 	run.Status, run.Reason = "failed", "samples"
 	if result == nil || result.Decision != "scored" || result.UsedOutputs != 3 || len(result.Results) == 0 {
 		return
 	}
+	expected := fingerprintModelName(run.Expected)
 	for index, candidate := range result.Results {
-		if strings.EqualFold(candidate.Model, run.Expected) || strings.EqualFold(candidate.DisplayName, run.Expected) {
+		if run.ExpectedRank == 0 && (fingerprintModelName(candidate.Model) == expected || fingerprintModelName(candidate.DisplayName) == expected) {
 			run.ExpectedRank = index + 1
 		}
 		if index < 5 {
@@ -66,30 +83,44 @@ func (run *FingerprintRun) classify(result *lmfpd.Analysis) {
 	}
 }
 
+func (s *AccountTestService) fingerprintConfig(account *Account, model string) (lmfpd.DetectConfig, bool) {
+	config := lmfpd.DetectConfig{Model: model}
+	if account == nil || account.Type != AccountTypeAPIKey || account.IsCredentialShadow() {
+		return config, false
+	}
+	switch account.Platform {
+	case PlatformAnthropic:
+		base, err := s.validateUpstreamBaseURL(account.GetBaseURL())
+		if err != nil {
+			return config, false
+		}
+		base = strings.TrimSuffix(strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1/messages"), "/v1")
+		config.API = lmfpd.APIMessages
+		config.APIKey = account.GetCredential("api_key")
+		config.BaseURL = buildAnthropicMessagesURL(base)
+	case PlatformOpenAI:
+		base, err := s.validateUpstreamBaseURL(account.GetOpenAIBaseURL())
+		if err != nil {
+			return config, false
+		}
+		config.APIKey = account.GetOpenAIProtocolAPIKey()
+		config.API = lmfpd.APIChatCompletions
+		config.BaseURL = buildOpenAIChatCompletionsURL(base)
+		if openai_compat.ShouldUseResponsesAPI(account.Extra) {
+			config.API = lmfpd.APIResponses
+			config.BaseURL = buildOpenAIResponsesURLForPlatform(account.Platform, base)
+		}
+	default:
+		return config, false
+	}
+	return config, config.APIKey != ""
+}
+
 func (s *AccountTestService) RunFingerprint(ctx context.Context, account *Account, run *FingerprintRun, cache string, progress func(int)) {
 	run.Status, run.Reason = "failed", "account"
-	credential := account
-	if account.IsCredentialShadow() {
-		resolved, err := resolveCredentialAccount(ctx, s.accountRepo, account)
-		if err != nil || resolved == nil {
-			return
-		}
-		credential = resolved
-	}
-	if !credential.IsOpenAIApiKey() || credential.GetOpenAIProtocolAPIKey() == "" {
+	config, ok := s.fingerprintConfig(account, run.UpstreamModel)
+	if !ok {
 		return
-	}
-	base, err := s.validateUpstreamBaseURL(credential.GetOpenAIBaseURL())
-	if err != nil {
-		return
-	}
-	config := lmfpd.DetectConfig{
-		API: lmfpd.APIChatCompletions, BaseURL: buildOpenAIChatCompletionsURL(base),
-		APIKey: credential.GetOpenAIProtocolAPIKey(), Model: run.UpstreamModel,
-	}
-	if openai_compat.ShouldUseResponsesAPI(account.Extra) {
-		config.API = lmfpd.APIResponses
-		config.BaseURL = buildOpenAIResponsesURLForPlatform(credential.Platform, base)
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	detector, err := lmfpd.Load(loadCtx, lmfpd.LoadOptions{Cache: cache})
@@ -110,10 +141,13 @@ func (s *AccountTestService) RunFingerprint(ctx context.Context, account *Accoun
 			return
 		}
 		sampleCtx, stop := context.WithTimeout(ctx, 3*time.Minute)
-		text, status := s.fingerprintSample(sampleCtx, account, credential, config, challenge.Prompt)
+		text, status, reason := s.fingerprintSample(sampleCtx, account, config, run.Model, challenge.Prompt)
+		if sampleCtx.Err() == context.DeadlineExceeded {
+			reason = "timeout"
+		}
 		stop()
 		if text == "" {
-			run.Reason, run.HTTPStatus = "upstream", status
+			run.Reason, run.HTTPStatus = reason, status
 			return
 		}
 		outputs = append(outputs, lmfpd.Output{Text: text, ExpectedCount: challenge.ExpectedCount})
@@ -128,41 +162,120 @@ func (s *AccountTestService) RunFingerprint(ctx context.Context, account *Accoun
 	run.classify(analysis)
 }
 
-func (s *AccountTestService) fingerprintSample(ctx context.Context, account, credential *Account, config lmfpd.DetectConfig, prompt string) (string, int) {
+func (s *AccountTestService) fingerprintSample(ctx context.Context, account *Account, config lmfpd.DetectConfig, requestModel, prompt string) (string, int, string) {
+	endpoint := config.BaseURL
+	if config.API == lmfpd.APIMessages {
+		config.BaseURL = strings.TrimSuffix(endpoint, "?beta=true")
+	} else {
+		ctx = WithHTTPUpstreamProfile(ctx, HTTPUpstreamProfileOpenAI)
+	}
 	sample, err := lmfpd.BuildRequest(config, prompt)
 	if err != nil {
-		return "", 0
+		return "", 0, "request"
 	}
 	body, err := json.Marshal(sample.Body)
 	if err != nil {
-		return "", 0
+		return "", 0, "request"
 	}
-	req, err := http.NewRequestWithContext(WithHTTPUpstreamProfile(ctx, HTTPUpstreamProfileOpenAI), http.MethodPost, sample.URL, bytes.NewReader(body))
+	if config.API != lmfpd.APIMessages {
+		endpoint = sample.URL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", 0
+		return "", 0, "request"
 	}
-	for key, value := range sample.Headers {
-		req.Header.Set(key, value)
-	}
-	credential.ApplyHeaderOverrides(ctx, req.Header)
 	proxy := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxy = account.Proxy.URL()
 	}
-	resp, err := s.doOpenAIAccountTestUpstream(req, proxy, account, config.API == lmfpd.APIResponses)
+	var resp *http.Response
+	if config.API == lmfpd.APIMessages {
+		req.Header.Set("Accept", sample.Headers["Accept"])
+		if err := s.applyClaudeAccountTestHeaders(req, account, config.APIKey, requestModel); err != nil {
+			return "", 0, "request"
+		}
+		resp, err = s.httpUpstream.DoWithTLS(req, proxy, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+	} else {
+		for key, value := range sample.Headers {
+			req.Header.Set(key, value)
+		}
+		account.ApplyHeaderOverrides(ctx, req.Header)
+		resp, err = s.doOpenAIAccountTestUpstream(req, proxy, account, config.API == lmfpd.APIResponses)
+	}
 	if err != nil {
-		return "", 0
+		return "", 0, "connection"
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", resp.StatusCode
+		return "", resp.StatusCode, "upstream"
 	}
 	const limit = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(data) > limit {
-		return "", 0
+		return "", resp.StatusCode, "incomplete"
 	}
-	return fingerprintText(data), resp.StatusCode
+	var text string
+	if config.API == lmfpd.APIMessages {
+		text = anthropicFingerprintText(data)
+	} else {
+		text = fingerprintText(data)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", resp.StatusCode, "incomplete"
+	}
+	return text, resp.StatusCode, ""
+}
+
+func anthropicFingerprintText(data []byte) string {
+	if gjson.ValidBytes(data) {
+		message := gjson.ParseBytes(data)
+		if message.Get("error").Exists() || !fingerprintStopReason(message.Get("stop_reason").String()) {
+			return ""
+		}
+		return extractAnthropicMonitorText(data)
+	}
+	var text strings.Builder
+	complete := false
+	for line := range bytes.Lines(data) {
+		payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:"))
+		if !ok {
+			continue
+		}
+		payload = bytes.TrimSpace(payload)
+		if bytes.Equal(payload, []byte("[DONE]")) {
+			continue
+		}
+		if !gjson.ValidBytes(payload) {
+			return ""
+		}
+		event := gjson.ParseBytes(payload)
+		switch event.Get("type").String() {
+		case "error":
+			return ""
+		case "content_block_start":
+			if event.Get("content_block.type").String() == "text" {
+				text.WriteString(event.Get("content_block.text").String())
+			}
+		case "content_block_delta":
+			if event.Get("delta.type").String() == "text_delta" {
+				text.WriteString(event.Get("delta.text").String())
+			}
+		case "message_delta":
+			if !fingerprintStopReason(event.Get("delta.stop_reason").String()) {
+				return ""
+			}
+		case "message_stop":
+			complete = true
+		}
+	}
+	if !complete {
+		return ""
+	}
+	return text.String()
+}
+
+func fingerprintStopReason(reason string) bool {
+	return reason == "" || reason == "end_turn" || reason == "stop_sequence"
 }
 
 func fingerprintText(data []byte) string {

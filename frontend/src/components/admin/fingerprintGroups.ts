@@ -1,5 +1,6 @@
-import type { FingerprintModel, FingerprintPlan, FingerprintRun, FingerprintState, FingerprintTarget } from '@/api/admin/modelFingerprints'
+import type { FingerprintModel, FingerprintPlan, FingerprintPlatform, FingerprintRun, FingerprintState, FingerprintTarget } from '@/api/admin/modelFingerprints'
 
+export const platformNames = { openai: 'OpenAI', anthropic: 'Anthropic' } as const
 export const statuses = ['suspected', 'review', 'failed', 'running', 'normal', 'cancelled', 'pending'] as const
 export type FingerprintStatus = typeof statuses[number]
 
@@ -14,19 +15,24 @@ export interface FingerprintRow extends FingerprintModel {
 export interface FingerprintGroup {
   id: number
   name: string
+  platform: FingerprintPlatform
   available: boolean
   rows: FingerprintRow[]
   counts: Partial<Record<FingerprintStatus, number>>
 }
 
 export function groupFingerprints(state: FingerprintState, targets: FingerprintTarget[]) {
-  const names = new Map(targets.map(target => [target.id, target.name]))
+  const byId = new Map(targets.map(target => [target.id, target]))
   const accounts = new Map<number, FingerprintGroup>()
   const models = new Map<number, Map<string, FingerprintRow>>()
   function rowFor(item: FingerprintPlan | FingerprintRun) {
     const { account_id: id, model, expected } = item
     if (!accounts.has(id)) {
-      accounts.set(id, { id, name: names.get(id) ?? item.account_name, available: names.has(id), rows: [], counts: {} })
+      const target = byId.get(id)
+      accounts.set(id, {
+        id, name: target?.name ?? item.account_name, platform: target?.platform ?? item.platform ?? 'openai',
+        available: !!target, rows: [], counts: {}
+      })
       models.set(id, new Map())
     }
     const index = models.get(id)!

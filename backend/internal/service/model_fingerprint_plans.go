@@ -14,6 +14,7 @@ type FingerprintPlan struct {
 	ID             int64      `json:"id"`
 	AccountID      int64      `json:"account_id"`
 	AccountName    string     `json:"account_name"`
+	Platform       string     `json:"platform"`
 	Model          string     `json:"model"`
 	Expected       string     `json:"expected"`
 	CronExpression string     `json:"cron_expression"`
@@ -55,12 +56,12 @@ func (plan *FingerprintPlan) SetSchedule(now time.Time) error {
 
 const fingerprintPlanFields = `p.id, p.account_id, (SELECT name FROM accounts WHERE id=p.account_id),
 	p.model, p.expected, p.cron_expression, p.enabled, p.next_run_at, p.last_run_at,
-	p.last_status, COALESCE(p.running_until > NOW(), false)`
+	p.last_status, COALESCE(p.running_until > NOW(), false), (SELECT platform FROM accounts WHERE id=p.account_id)`
 
 func scanFingerprintPlan(row interface{ Scan(...any) error }) (FingerprintPlan, error) {
 	var plan FingerprintPlan
 	err := row.Scan(&plan.ID, &plan.AccountID, &plan.AccountName, &plan.Model, &plan.Expected, &plan.CronExpression,
-		&plan.Enabled, &plan.NextRunAt, &plan.LastRunAt, &plan.LastStatus, &plan.Running)
+		&plan.Enabled, &plan.NextRunAt, &plan.LastRunAt, &plan.LastStatus, &plan.Running, &plan.Platform)
 	return plan, err
 }
 

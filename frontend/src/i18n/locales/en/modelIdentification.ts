@@ -2,7 +2,10 @@ export default {
   fingerprint: {
     title: 'Model fingerprints',
     account: 'Upstream account',
-    choose: 'Select an OpenAI API key account',
+    choose: 'Select an API key account',
+    platformFilter: 'Filter by upstream platform',
+    allPlatforms: 'All',
+    claudeVersion: 'Claude versions such as 4-6 and 4.6 match for scoring. Requests still use the account’s model mapping.',
     model: 'Requested model',
     expected: 'Expected model',
     same: 'Same as requested',
@@ -30,7 +33,7 @@ export default {
     rank: 'Expected rank',
     duration: '{seconds} s',
     empty: 'No fingerprint schedules or results yet',
-    noAccounts: 'No OpenAI API key accounts available',
+    noAccounts: 'No API key accounts match this filter',
     loading: 'Loading…',
     retry: 'Retest',
     note: 'Dubias scores locally. Confidence is relative to the reference data. Results do not affect routing.',
@@ -77,6 +80,12 @@ export default {
       bank: 'Reference data unavailable',
       samples: 'Insufficient or unscorable samples',
       upstream: 'Request failed or response incomplete',
+      upstreamUnavailable: 'Upstream error during sampling',
+      rateLimit: 'Upstream rate limit',
+      denied: 'Access denied by upstream',
+      request: 'Request could not be built or was blocked by local policy',
+      connection: 'Upstream connection failed',
+      incomplete: 'Empty, invalid or incomplete upstream response',
       timeout: 'Check timed out',
       internal: 'Scoring error'
     }

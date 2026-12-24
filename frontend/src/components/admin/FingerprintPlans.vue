@@ -5,7 +5,7 @@
         <span class="label">{{ label('account') }}</span>
         <select v-model="account" class="input" required :disabled="!!plan || saving" @change="reset">
           <option :value="0" disabled>{{ label('choose') }}</option>
-          <option v-for="item in targets" :key="item.id" :value="item.id">{{ item.name }} · #{{ item.id }}</option>
+          <option v-for="item in targets" :key="item.id" :value="item.id">{{ platformNames[item.platform] }} · {{ item.name }} · #{{ item.id }}</option>
         </select>
       </label>
       <fieldset v-if="account" :disabled="saving" class="min-w-0 space-y-2">
@@ -26,6 +26,7 @@
         </div>
         <p v-if="custom && !validCustom" role="alert" class="text-xs text-red-600">{{ label('invalidModel') }}</p>
         <p v-if="!plan && !manual" class="text-xs text-gray-500 dark:text-gray-400">{{ label('selectHelp') }}</p>
+        <p v-if="target?.platform === 'anthropic'" class="text-xs text-gray-500 dark:text-gray-400">{{ label('claudeVersion') }}</p>
         <label v-if="models.length === 1" class="block">
           <span class="label">{{ label('expected') }} · <span class="break-all font-mono">{{ models[0] }}</span></span>
           <input v-model.trim="expected[models[0]]" class="input" maxlength="200" :placeholder="label('same')" data-testid="expected" />
@@ -64,6 +65,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import TestScheduleFields from './account/TestScheduleFields.vue'
+import { platformNames } from './fingerprintGroups'
 import { fingerprints, type FingerprintPlan, type FingerprintTarget, type FingerprintModel } from '@/api/admin/modelFingerprints'
 
 const props = defineProps<{
@@ -88,9 +90,10 @@ const added = ref<string[]>([])
 const expected = ref<Record<string, string>>(Object.create(null))
 const saving = ref(false)
 const error = ref('')
+const target = computed(() => props.targets.find(item => item.id === account.value))
 const existing = computed(() => new Set(props.manual ? [] : props.plans.filter(item => item.account_id === account.value).map(item => item.model)))
 const options = computed(() => {
-  const mapped = props.targets.find(item => item.id === account.value)?.models ?? []
+  const mapped = target.value?.models ?? []
   return [...new Set([...mapped, ...added.value])].filter(item => !existing.value.has(item))
 })
 const validCustom = computed(() => !!custom.value && !custom.value.includes('*') && !existing.value.has(custom.value) && !selected.value.includes(custom.value))

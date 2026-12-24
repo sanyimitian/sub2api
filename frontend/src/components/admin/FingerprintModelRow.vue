@@ -25,7 +25,12 @@
             <div class="h-full rounded bg-[var(--fp-bar)]" :class="'fp-' + latest.status" :style="{ width: percent(best.probability) }" />
           </div>
         </template>
-        <span v-else class="text-gray-500">{{ row.previousExpectation ? label('changedExpected') : latest?.reason ? label('reason.' + latest.reason) : '—' }}</span>
+        <span v-else-if="row.previousExpectation" class="text-gray-500 dark:text-gray-400">{{ label('changedExpected') }}</span>
+        <template v-else-if="latest?.reason">
+          <p>{{ reasonText(latest) }}</p>
+          <p v-if="latest.status === 'failed'" class="mt-1 text-gray-500 dark:text-gray-400">{{ label('current', { n: latest.completed }) }}</p>
+        </template>
+        <span v-else class="text-gray-500">—</span>
       </div>
       <div class="flex items-center gap-0.5" :aria-label="label('trend')">
         <span v-for="index in 12 - recent.length" :key="index" class="h-5 min-w-0 flex-1 rounded-sm bg-gray-100 dark:bg-dark-600" />
@@ -73,7 +78,7 @@
           <p>{{ label('expected') }} · {{ selected.expected }} <span v-if="selected.candidates?.length"> · {{ label('rank') }} {{ selected.expected_rank ? '#' + selected.expected_rank : label('unavailable') }}</span></p>
           <p>{{ label('current', { n: selected.completed }) }} · {{ label('duration', { seconds: (selected.duration_ms / 1000).toFixed(1) }) }}</p>
           <p v-if="selected.bank">{{ label('bank') }} · {{ date(selected.bank) }}</p>
-          <p v-if="selected.reason" :class="'fp-' + selected.status">{{ label('reason.' + selected.reason) }} <span v-if="selected.http_status">HTTP {{ selected.http_status }}</span></p>
+          <p v-if="selected.reason" :class="'fp-' + selected.status">{{ reasonText(selected) }}</p>
         </div>
         <ol v-if="selected.candidates?.length" class="space-y-1.5" :aria-label="label('ranked')">
           <li v-for="(candidate, index) in selected.candidates" :key="candidate.model" class="relative flex items-center justify-between gap-2 overflow-hidden rounded bg-white px-2 py-1.5 font-mono dark:bg-dark-700">
@@ -129,6 +134,19 @@ const schedule = computed(() => {
     value: days ? Number(match[1]) / 24 : match[1], unit: t('admin.degradationTests.' + unit)
   })
 })
+
+function reasonText(run: FingerprintRun) {
+  const status = run.http_status
+  let reason = run.reason
+  if (reason === 'upstream' && status) {
+    if (status >= 500) reason = 'upstreamUnavailable'
+    else if (status === 429) reason = 'rateLimit'
+    else if (status === 401 || status === 403) reason = 'denied'
+    else if (status === 200) reason = 'incomplete'
+  }
+  const message = label('reason.' + reason)
+  return status ? message + ' · HTTP ' + status : message
+}
 
 function inspect(run: FingerprintRun) {
   selectedId.value = run.id

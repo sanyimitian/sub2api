@@ -17,7 +17,35 @@ import (
 
 func fingerprintPlanRows() *sqlmock.Rows {
 	return sqlmock.NewRows([]string{"id", "account_id", "name", "model", "expected", "cron_expression",
-		"enabled", "next_run_at", "last_run_at", "last_status", "running"})
+		"enabled", "next_run_at", "last_run_at", "last_status", "running", "platform"})
+}
+
+func TestFingerprintTargetsLimitPlatformsAndCredentials(t *testing.T) {
+	accounts := &stubAdminService{accounts: []service.Account{
+		{ID: 1, Name: "claude", Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey, Credentials: map[string]any{
+			"api_key": "not-for-client", "model_mapping": map[string]any{"claude-a": "private-mapping", "claude-*": "*"},
+		}},
+		{ID: 2, Name: "gpt", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey},
+		{ID: 3, Name: "oauth", Platform: service.PlatformAnthropic, Type: service.AccountTypeOAuth},
+		{ID: 4, Name: "other", Platform: service.PlatformGemini, Type: service.AccountTypeAPIKey},
+	}}
+	handler := FingerprintHandler{accounts: &AccountHandler{adminService: accounts}}
+	router := gin.New()
+	router.GET("/targets", handler.Targets)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/targets", nil))
+	require.Equal(t, 200, rec.Code)
+	body := rec.Body.String()
+	require.Contains(t, body, `"platform":"anthropic"`)
+	require.Contains(t, body, `"platform":"openai"`)
+	require.Contains(t, body, `"models":["claude-a"]`)
+	for _, forbidden := range []string{"not-for-client", "private-mapping", "oauth", "other", "claude-*"} {
+		require.NotContains(t, body, forbidden)
+	}
+	require.True(t, supportsFingerprint(&accounts.accounts[0], "claude-a"))
+	require.False(t, supportsFingerprint(&accounts.accounts[0], "gpt-a"))
+	require.False(t, supportsFingerprint(&accounts.accounts[2], "claude-a"))
+	require.False(t, supportsFingerprint(&accounts.accounts[3], "claude-a"))
 }
 
 func TestFingerprintPlanRequests(t *testing.T) {
@@ -51,7 +79,7 @@ func TestFingerprintPlanRequests(t *testing.T) {
 	request("POST", "/plans/0/run", "", 400)
 	mock.ExpectQuery("INSERT INTO model_fingerprint_plans").
 		WithArgs(42, "gpt-a", "gpt-a", "@every 2h", true, sqlmock.AnyArg()).
-		WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 2h", true, time.Now(), nil, "", false))
+		WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 2h", true, time.Now(), nil, "", false, service.PlatformOpenAI))
 	request("POST", "/plans", body, 200)
 	mock.ExpectQuery("INSERT INTO model_fingerprint_plans").WillReturnRows(fingerprintPlanRows())
 	request("POST", "/plans", body, 409)
@@ -64,7 +92,7 @@ func TestFingerprintPlanRequests(t *testing.T) {
 		mock.ExpectBegin()
 		mock.ExpectQuery("INSERT INTO model_fingerprint_plans").
 			WithArgs(42, "gpt-a", "gpt-a", "@every 2h", true, sqlmock.AnyArg()).
-			WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 2h", true, time.Now(), nil, "", false))
+			WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 2h", true, time.Now(), nil, "", false, service.PlatformOpenAI))
 		second := mock.ExpectQuery("INSERT INTO model_fingerprint_plans").
 			WithArgs(42, "gpt-b", "base", "@every 2h", true, sqlmock.AnyArg())
 		if duplicate {
@@ -72,14 +100,14 @@ func TestFingerprintPlanRequests(t *testing.T) {
 			mock.ExpectRollback()
 			request("POST", "/plans", batch, 409)
 		} else {
-			second.WillReturnRows(fingerprintPlanRows().AddRow(8, 42, "Account", "gpt-b", "base", "@every 2h", true, time.Now(), nil, "", false))
+			second.WillReturnRows(fingerprintPlanRows().AddRow(8, 42, "Account", "gpt-b", "base", "@every 2h", true, time.Now(), nil, "", false, service.PlatformOpenAI))
 			mock.ExpectCommit()
 			request("POST", "/plans", batch, 200)
 		}
 	}
 	mock.ExpectQuery("UPDATE model_fingerprint_plans").
 		WithArgs(42, "gpt-a", "gpt-a", "@every 2h", false, nil, 7).
-		WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 2h", false, nil, nil, "", false))
+		WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 2h", false, nil, nil, "", false, service.PlatformOpenAI))
 	request("PUT", "/plans/7", strings.Replace(body, "true", "false", 1), 200)
 	mock.ExpectQuery("DELETE FROM model_fingerprint_plans").WithArgs(7).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
@@ -107,12 +135,18 @@ func (lease *fingerprintLease) ReleaseLeaderLock(_ context.Context, _, owner str
 }
 
 func TestFingerprintDuePlanRechecksAccountAndAdvancesAfterFailure(t *testing.T) {
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic} {
+		t.Run(platform, func(t *testing.T) { testFingerprintDuePlan(t, platform) })
+	}
+}
+
+func testFingerprintDuePlan(t *testing.T, platform string) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 	lease := &fingerprintLease{owner: "peer"}
 	accounts := &availableModelsAdminService{account: service.Account{
-		ID: 42, Type: service.AccountTypeAPIKey, Platform: service.PlatformOpenAI, Status: service.StatusDisabled,
+		ID: 42, Type: service.AccountTypeAPIKey, Platform: platform, Status: service.StatusDisabled,
 	}}
 	handler := FingerprintHandler{accounts: &AccountHandler{adminService: accounts}, plans: service.NewFingerprintPlans(db, lease), dir: t.TempDir()}
 	due := func(value bool) {
@@ -125,7 +159,7 @@ func TestFingerprintDuePlanRechecksAccountAndAdvancesAfterFailure(t *testing.T) 
 	lease.owner = ""
 	due(true)
 	mock.ExpectQuery("UPDATE model_fingerprint_plans p SET run_id=.*FOR UPDATE OF due SKIP LOCKED").
-		WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "gpt-a", "gpt-a", "@every 1h", true, time.Now(), nil, "", true))
+		WillReturnRows(fingerprintPlanRows().AddRow(7, 42, "Account", "alias", "alias", "@every 1h", true, time.Now(), nil, "", true, platform))
 	mock.ExpectExec("UPDATE model_fingerprint_plans SET last_run_at").
 		WithArgs(7, sqlmock.AnyArg(), sqlmock.AnyArg(), "failed", true, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -136,6 +170,7 @@ func TestFingerprintDuePlanRechecksAccountAndAdvancesAfterFailure(t *testing.T) 
 	require.Nil(t, handler.current)
 	require.Len(t, handler.history, 1)
 	require.True(t, handler.history[0].Scheduled)
+	require.Equal(t, platform, handler.history[0].Platform)
 	require.EqualValues(t, 7, handler.history[0].PlanID)
 	require.Equal(t, "unschedulable", handler.history[0].Reason)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -145,12 +180,18 @@ func TestFingerprintDuePlanRechecksAccountAndAdvancesAfterFailure(t *testing.T) 
 }
 
 func TestFingerprintManualBatchRunsInOrderAndReleasesLease(t *testing.T) {
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic} {
+		t.Run(platform, func(t *testing.T) { testFingerprintManualBatch(t, platform) })
+	}
+}
+
+func testFingerprintManualBatch(t *testing.T, platform string) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 	lease := &fingerprintLease{}
 	accounts := &availableModelsAdminService{account: service.Account{
-		ID: 42, Type: service.AccountTypeAPIKey, Platform: service.PlatformOpenAI,
+		ID: 42, Type: service.AccountTypeAPIKey, Platform: platform,
 	}}
 	handler := FingerprintHandler{accounts: &AccountHandler{adminService: accounts, accountTestService: &service.AccountTestService{}},
 		plans: service.NewFingerprintPlans(db, lease), dir: t.TempDir()}
@@ -166,6 +207,8 @@ func TestFingerprintManualBatchRunsInOrderAndReleasesLease(t *testing.T) {
 	require.Empty(t, lease.owner)
 	require.Nil(t, handler.current)
 	require.Len(t, handler.history, 2)
+	require.Equal(t, platform, handler.history[0].Platform)
+	require.Equal(t, platform, handler.history[1].Platform)
 	require.Equal(t, "beta", handler.history[0].Model)
 	require.Equal(t, "base", handler.history[0].Expected)
 	require.Equal(t, "alpha", handler.history[1].Model)

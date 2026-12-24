@@ -44,22 +44,27 @@ func NewFingerprintHandler(accounts *AccountHandler, plans *service.FingerprintP
 
 func (handler *FingerprintHandler) Targets(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	accounts, _, err := handler.accounts.adminService.ListAccounts(c.Request.Context(), 1, 10000, service.PlatformOpenAI, service.AccountTypeAPIKey, "", "", 0, "", "name", "asc")
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	items := make([]gin.H, 0, len(accounts))
-	for index := range accounts {
-		account := &accounts[index]
-		models := []string{}
-		for model := range account.GetModelMapping() {
-			if !strings.Contains(model, "*") {
-				models = append(models, model)
-			}
+	items := make([]gin.H, 0)
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic} {
+		accounts, _, err := handler.accounts.adminService.ListAccounts(c.Request.Context(), 1, 10000, platform, service.AccountTypeAPIKey, "", "", 0, "", "name", "asc")
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
 		}
-		sort.Strings(models)
-		items = append(items, gin.H{"id": account.ID, "name": account.Name, "models": models})
+		for index := range accounts {
+			account := &accounts[index]
+			if account.Platform != platform || account.Type != service.AccountTypeAPIKey || account.IsCredentialShadow() {
+				continue
+			}
+			models := []string{}
+			for model := range account.GetModelMapping() {
+				if !strings.Contains(model, "*") {
+					models = append(models, model)
+				}
+			}
+			sort.Strings(models)
+			items = append(items, gin.H{"id": account.ID, "name": account.Name, "platform": platform, "models": models})
+		}
 	}
 	response.Success(c, items)
 }
@@ -174,7 +179,8 @@ func (input *fingerprintInput) normalize() bool {
 }
 
 func supportsFingerprint(account *service.Account, model string) bool {
-	return account != nil && account.IsOpenAIApiKey() && account.IsModelSupported(model)
+	return account != nil && account.Type == service.AccountTypeAPIKey && !account.IsCredentialShadow() &&
+		(account.IsOpenAI() || account.IsAnthropic()) && account.IsModelSupported(model)
 }
 
 func (handler *FingerprintHandler) Start(c *gin.Context) {
@@ -194,7 +200,7 @@ func (handler *FingerprintHandler) Start(c *gin.Context) {
 			response.BadRequest(c, "Unsupported account or model")
 			return
 		}
-		runs = append(runs, service.FingerprintRun{AccountID: account.ID, AccountName: account.Name,
+		runs = append(runs, service.FingerprintRun{AccountID: account.ID, AccountName: account.Name, Platform: account.Platform,
 			Model: item.Model, UpstreamModel: account.GetMappedModel(item.Model), Expected: item.Expected})
 	}
 	handler.startResponse(c, account, runs[0], runs[1:]...)
@@ -242,6 +248,7 @@ func (handler *FingerprintHandler) launch(parent context.Context, account *servi
 			return run, err
 		}
 		run.PlanID, run.AccountID, run.AccountName = plan.ID, plan.AccountID, plan.AccountName
+		run.Platform = plan.Platform
 		run.Model, run.Expected = plan.Model, plan.Expected
 	}
 	handler.begin(run, account, plan, release, pending)
@@ -297,7 +304,7 @@ func (handler *FingerprintHandler) execute(ctx context.Context, account *service
 	if account == nil {
 		var err error
 		account, err = handler.accounts.adminService.GetAccount(ctx, run.AccountID)
-		if err != nil || !supportsFingerprint(account, run.Model) {
+		if err != nil || !supportsFingerprint(account, run.Model) || account.Platform != run.Platform {
 			run.Status, run.Reason = "failed", "account"
 			return
 		}

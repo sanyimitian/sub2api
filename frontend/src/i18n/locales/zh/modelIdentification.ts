@@ -2,7 +2,10 @@ export default {
   fingerprint: {
     title: '模型指纹',
     account: '上游账号',
-    choose: '选择 OpenAI API Key 账号',
+    choose: '选择 API Key 账号',
+    platformFilter: '按上游平台筛选',
+    allPlatforms: '全部',
+    claudeVersion: '指纹比对时，Claude 版本号 4-6 与 4.6 视为相同。发给上游的模型名仍按账号映射。',
     model: '请求模型',
     expected: '预期模型',
     same: '默认同请求模型',
@@ -30,7 +33,7 @@ export default {
     rank: '预期排名',
     duration: '{seconds} 秒',
     empty: '暂无模型指纹检测任务或记录',
-    noAccounts: '暂无可用的 OpenAI API Key 账号',
+    noAccounts: '当前筛选下暂无可用的 API Key 账号',
     loading: '加载中…',
     retry: '复测',
     note: 'Dubias 在本地评分。置信度只反映库内相对匹配程度，结果不影响账号调度。',
@@ -77,6 +80,12 @@ export default {
       bank: '无法加载本地指纹库',
       samples: '有效样本不足或无法评分',
       upstream: '上游请求失败或回复不完整',
+      upstreamUnavailable: '上游服务异常，采样失败',
+      rateLimit: '上游限流',
+      denied: '上游拒绝访问',
+      request: '本地请求构建失败或被策略拦截',
+      connection: '连接上游失败',
+      incomplete: '上游回复为空、无效或不完整',
       timeout: '检测超时',
       internal: '评分过程中出现异常'
     }

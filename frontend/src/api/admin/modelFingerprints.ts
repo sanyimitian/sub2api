@@ -1,8 +1,11 @@
 import { apiClient } from '../client'
 
+export type FingerprintPlatform = 'openai' | 'anthropic'
+
 export interface FingerprintTarget {
   id: number
   name: string
+  platform: FingerprintPlatform
   models: string[]
 }
 
@@ -13,6 +16,7 @@ export interface FingerprintRun {
   remaining?: number
   account_id: number
   account_name: string
+  platform?: FingerprintPlatform
   model: string
   upstream_model: string
   expected: string
@@ -41,6 +45,7 @@ export interface FingerprintPlanInput extends FingerprintModel {
 export interface FingerprintPlan extends FingerprintPlanInput {
   id: number
   account_name: string
+  platform: FingerprintPlatform
   next_run_at: string | null
   last_run_at: string | null
   last_status: FingerprintRun['status'] | ''

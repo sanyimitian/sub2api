@@ -19,7 +19,7 @@ vi.mock('@/components/common/BaseDialog.vue', () => ({
 enableAutoUnmount(afterEach)
 
 const plan: FingerprintPlan = {
-  id: 3, account_id: 12, account_name: 'Source A', model: 'alias', expected: 'gpt-a', enabled: true,
+  id: 3, account_id: 12, account_name: 'Source A', platform: 'openai', model: 'alias', expected: 'gpt-a', enabled: true,
   cron_expression: '0 9 * * 1', next_run_at: '2026-12-28T09:00:00Z', last_run_at: null, last_status: '', running: false
 }
 const run: FingerprintRun = {
@@ -44,9 +44,58 @@ describe('admin fingerprints', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(fingerprints.targets).mockResolvedValue([
-      { id: 12, name: 'Source A', models: ['alias', 'second', 'third'] },
-      { id: 19, name: 'Source A', models: [] }
+      { id: 12, name: 'Source A', platform: 'openai', models: ['alias', 'second', 'third'] },
+      { id: 19, name: 'Source A', platform: 'anthropic', models: [] }
     ])
+  })
+
+  it('filters account groups and schedule choices by platform, including legacy history', async () => {
+    const models = ['claude-sonnet-4-6', 'claude-opus-4-6']
+    vi.mocked(fingerprints.targets).mockResolvedValue([
+      { id: 12, name: 'Source A', platform: 'openai', models: ['alias'] },
+      { id: 19, name: 'Source A', platform: 'anthropic', models }
+    ])
+    const { wrapper } = await setup({ history: [
+      run, { ...run, id: 'claude', account_id: 19, platform: 'anthropic', model: models[0] },
+      { ...run, id: 'removed', account_id: 21 }, { ...run, id: 'removed-claude', account_id: 22, platform: 'anthropic' }
+    ] })
+    await wrapper.get('[data-testid="platform-openai"]').trigger('click')
+    expect(wrapper.findAll('section').map(group => group.attributes('data-account'))).toEqual(['12', '21'])
+    await wrapper.get('[data-testid="platform-anthropic"]').trigger('click')
+    expect(wrapper.findAll('section').map(group => group.attributes('data-account'))).toEqual(['19', '22'])
+    expect(wrapper.get('article').text()).toContain(models[0])
+    await wrapper.get('[data-testid="add-plan"]').trigger('click')
+    const form = wrapper.get('form')
+    expect(form.get('select').findAll('option').map(option => option.attributes('value'))).toEqual(['0', '19'])
+    await form.get('select').setValue('19')
+    expect(form.text()).toContain('fingerprint.claudeVersion')
+    for (const input of form.findAll('input[type="checkbox"]')) await input.setValue(true)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(fingerprints.createPlans).toHaveBeenCalledWith(19, models.map(model => ({ model, expected: '' })), '@every 1h', true)
+    await wrapper.get('[data-testid="platform-all"]').trigger('click')
+    expect(wrapper.findAll('section')).toHaveLength(4)
+  })
+
+  it('disables scheduling and manual checks when no target matches the platform', async () => {
+    vi.mocked(fingerprints.targets).mockResolvedValue([{ id: 12, name: 'GPT', platform: 'openai', models: [] }])
+    const { wrapper } = await setup({ history: [run] })
+    await wrapper.get('[data-testid="platform-anthropic"]').trigger('click')
+    expect(wrapper.text()).toContain('fingerprint.noAccounts')
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="manual"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="add-plan"]').element.disabled).toBe(true)
+  })
+
+  it('shows upstream HTTP errors before expanding, and keeps scoring failures distinct', async () => {
+    const failed: FingerprintRun = { ...run, status: 'failed', candidates: undefined, completed: 0, reason: 'upstream', http_status: 502 }
+    const { wrapper, click } = await setup({ history: [
+      failed, { ...failed, id: 'scoring', completed: 3, reason: 'samples', http_status: undefined }
+    ] })
+    expect(wrapper.get('.fp-match').text()).toContain('fingerprint.reason.upstreamUnavailable · HTTP 502')
+    expect(wrapper.get('.fp-match').text()).toContain('fingerprint.current')
+    await click('fingerprint.details')
+    await wrapper.get('article select').setValue('scoring')
+    expect(wrapper.get('article').text()).toContain('fingerprint.reason.samples')
   })
 
   it('creates multiple schedules atomically and excludes already scheduled models', async () => {

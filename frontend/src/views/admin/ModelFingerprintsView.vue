@@ -12,14 +12,22 @@
           <button class="btn btn-secondary btn-sm" :disabled="disabled" :aria-label="label('refresh')" :title="label('refresh')" @click="load">
             <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
           </button>
-          <button class="btn btn-secondary btn-sm" data-testid="manual" :disabled="disabled || running || !targets.length" @click="editor = { accountId: 0, manual: true }">{{ label('manual') }}</button>
-          <button class="btn btn-primary btn-sm" data-testid="add-plan" :disabled="disabled || !targets.length" @click="editor = { accountId: 0 }">
+          <button class="btn btn-secondary btn-sm" data-testid="manual" :disabled="disabled || running || !visibleTargets.length" @click="editor = { accountId: 0, manual: true }">{{ label('manual') }}</button>
+          <button class="btn btn-primary btn-sm" data-testid="add-plan" :disabled="disabled || !visibleTargets.length" @click="editor = { accountId: 0 }">
             <Icon name="plus" size="sm" />{{ label('addPlan') }}
           </button>
         </div>
       </div>
+      <div role="group" :aria-label="label('platformFilter')" class="inline-flex rounded-lg bg-gray-100 p-1 text-xs dark:bg-dark-700">
+        <button v-for="option in platforms" :key="option" :aria-pressed="platform === option" :data-testid="'platform-' + option"
+          class="rounded-md px-3 py-1.5 font-medium transition-colors"
+          :class="platform === option ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-400' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'"
+          @click="platform = option">
+          {{ option === 'all' ? label('allPlatforms') : platformNames[option] }}
+        </button>
+      </div>
       <p v-if="error || state.unsaved" role="alert" class="text-red-600 dark:text-red-400">{{ label(state.unsaved ? 'unsaved' : error) }}</p>
-      <p v-if="!loading && !error && !targets.length" class="text-amber-600">{{ label('noAccounts') }}</p>
+      <p v-if="!loading && !error && !visibleTargets.length" class="text-amber-600">{{ label('noAccounts') }}</p>
       <div v-if="state.current" role="status" class="flex flex-wrap items-center gap-3 rounded-xl bg-primary-50 p-4 dark:bg-primary-900/20">
         <Icon name="refresh" size="sm" class="animate-spin text-primary-500" />
         <div class="min-w-0 flex-1 break-all">
@@ -34,7 +42,7 @@
       <div v-if="!groups.length" class="rounded-xl border border-dashed border-gray-300 px-4 py-14 text-center text-gray-500 dark:border-dark-600">
         <Icon name="server" size="lg" class="mx-auto mb-3 text-primary-500" />
         {{ label(loading ? 'loading' : 'empty') }}
-        <p v-if="targets.length" class="mt-2 text-xs">{{ label('chooseFirst') }}</p>
+        <p v-if="visibleTargets.length" class="mt-2 text-xs">{{ label('chooseFirst') }}</p>
       </div>
       <section v-for="group in groups" :key="group.id" :data-account="group.id" class="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-dark-700 dark:bg-dark-800">
         <header class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
@@ -42,6 +50,10 @@
             <Icon name="chevronDown" size="sm" class="text-gray-500 transition-transform" :class="{ '-rotate-90': !isOpen(group.id) }" />
             <span class="rounded-lg bg-primary-50 p-2 text-primary-600 dark:bg-primary-900/30 dark:text-primary-400"><Icon name="server" size="sm" /></span>
             <strong class="break-all">{{ group.name }}</strong>
+            <span class="rounded-md px-2 py-0.5 text-xs font-medium"
+              :class="group.platform === 'anthropic' ? 'bg-orange-50 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300' : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'">
+              {{ platformNames[group.platform] }}
+            </span>
             <span class="text-xs text-gray-500 dark:text-gray-400">#{{ group.id }} · {{ label('models', { n: group.rows.length }) }}</span>
             <span class="flex flex-wrap gap-3 border-l pl-3 text-xs dark:border-dark-600">
               <template v-for="status in statuses" :key="status">
@@ -80,7 +92,7 @@
         </div>
         <p>{{ label('note') }} {{ label('keep') }}</p>
       </footer>
-      <FingerprintPlans v-if="editor" v-bind="editor" :targets="targets" :plans="state.plans" :timezone="state.timezone"
+      <FingerprintPlans v-if="editor" v-bind="editor" :targets="visibleTargets" :plans="state.plans" :timezone="state.timezone"
         :disabled="disabled || (!!editor.manual && running)" @close="editor = null" @changed="saved" />
       <ConfirmDialog v-if="deleting" show danger :title="label('deletePlan')" :message="label('confirmDelete', { account: deleting.account_name, model: deleting.model })" @cancel="deleting = null" @confirm="remove" />
       <ConfirmDialog v-if="batch" show :title="label('runAll')" :message="label('confirmAll', { name: batch.name, n: batch.rows.length }) + ' ' + label('cost', { n: batch.rows.length * 3 })" @cancel="batch = null" @confirm="runAll">
@@ -92,21 +104,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import FingerprintPlans from '@/components/admin/FingerprintPlans.vue'
 import FingerprintModelRow from '@/components/admin/FingerprintModelRow.vue'
-import { groupFingerprints, statuses, type FingerprintRow, type FingerprintGroup } from '@/components/admin/fingerprintGroups'
+import { groupFingerprints, platformNames, statuses, type FingerprintRow, type FingerprintGroup } from '@/components/admin/fingerprintGroups'
 import Icon from '@/components/icons/Icon.vue'
 import { fingerprints, type FingerprintModel, type FingerprintPlan, type FingerprintState, type FingerprintTarget } from '@/api/admin/modelFingerprints'
 
 const { t } = useI18n()
 const label = (key: string, params = {}) => t('modelIdentification.fingerprint.' + key, params)
 const targets = ref<FingerprintTarget[]>([])
+const platforms = ['all', 'openai', 'anthropic'] as const
+const platform = ref<typeof platforms[number]>('all')
+const matchesPlatform = (item: Pick<FingerprintTarget, 'platform'>) => platform.value === 'all' || item.platform === platform.value
+const visibleTargets = computed(() => targets.value.filter(matchesPlatform))
 const state = ref<FingerprintState>({ history: [], current: null, unsaved: false, plans: [], timezone: '' })
-const groups = computed(() => groupFingerprints(state.value, targets.value))
+const groups = computed(() => groupFingerprints(state.value, targets.value).filter(matchesPlatform))
 const total = computed(() => groups.value.reduce((sum, group) => sum + group.rows.length, 0))
 const expanded = ref<Record<number, boolean>>({})
 const editor = ref<{ accountId: number; initial?: FingerprintModel; plan?: FingerprintPlan; manual?: boolean } | null>(null)
@@ -123,6 +139,10 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 let generation = 0
 
+watch(groups, visible => {
+  if (visible.length && !visible.some(group => group.id in expanded.value)) expanded.value[visible[0].id] = true
+})
+
 async function updateState() {
   clearTimeout(timer)
   const request = ++generation
@@ -130,7 +150,6 @@ async function updateState() {
     const result = await fingerprints.state()
     if (request !== generation) return
     state.value = result
-    if (!Object.keys(expanded.value).length && groups.value.length) expanded.value[groups.value[0].id] = true
     if (error.value === 'failedLoad' && targets.value.length) error.value = ''
   } catch {
     if (request === generation) error.value = 'failedLoad'
