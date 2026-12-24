@@ -108,51 +108,55 @@
 
           <!-- Pending (unverified) emails in verification flow -->
           <div v-if="pendingEmails.length > 0" class="space-y-2 mb-3">
-            <div v-for="(pe, idx) in pendingEmails" :key="pe.email"
-              class="flex items-center gap-2 px-3 py-2 bg-yellow-50 dark:bg-yellow-900/10 rounded-lg border border-yellow-200 dark:border-yellow-800">
-              <span class="flex-1 text-sm text-gray-700 dark:text-gray-300">{{ pe.email }}</span>
-              <div v-if="!pe.codeSent" class="flex items-center gap-1">
-                <button @click="sendCodeFor(idx)" :disabled="pe.sending" class="text-xs text-primary-600 hover:text-primary-700">
-                  {{ t('profile.balanceNotify.sendCode') }}
-                </button>
-                <button @click="pendingEmails.splice(idx, 1)" class="text-xs text-red-500 hover:text-red-700 ml-1">
+            <div v-for="pe in pendingEmails" :key="pe.email"
+              class="space-y-2 px-3 py-3 bg-yellow-50 dark:bg-yellow-900/10 rounded-lg border border-yellow-200 dark:border-yellow-800">
+              <div class="flex items-center gap-2">
+                <span class="min-w-0 flex-1 break-all text-sm text-gray-700 dark:text-gray-300">{{ pe.email }}</span>
+                <button @click="removePending(pe)" :disabled="pe.verifying" class="shrink-0 text-xs text-red-500 hover:text-red-700">
                   {{ t('profile.balanceNotify.removeEmail') }}
                 </button>
               </div>
-              <div v-else class="flex items-center gap-1">
+              <div class="flex flex-wrap items-center gap-2">
                 <input
+                  v-focus
                   v-model="pe.code"
+                  :readonly="pe.verifying"
                   type="text"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
                   maxlength="6"
-                  class="w-20 rounded border border-gray-300 px-2 py-1 text-xs dark:border-dark-500 dark:bg-dark-700"
+                  class="input min-w-0 basis-32 grow sm:max-w-48"
+                  :aria-label="t('profile.balanceNotify.enterCode') + ' (' + pe.email + ')'"
                   :placeholder="t('profile.balanceNotify.codePlaceholder')"
+                  @keydown.enter.prevent="verifyPending(pe)"
                 />
-                <button @click="verifyPending(idx)" :disabled="!pe.code || pe.code.length !== 6 || pe.verifying" class="text-xs text-primary-600 hover:text-primary-700">
-                  {{ t('profile.balanceNotify.verify') }}
+                <button @click="verifyPending(pe)" :disabled="!canVerify(pe)" class="btn btn-primary btn-sm">
+                  {{ t(pe.verifying ? 'common.verifying' : 'profile.balanceNotify.verify') }}
                 </button>
-                <span v-if="pe.countdown > 0" class="text-xs text-gray-400">{{ pe.countdown }}s</span>
-                <button v-else @click="sendCodeFor(idx)" :disabled="pe.sending" class="text-xs text-gray-500 hover:text-gray-700">
-                  {{ t('profile.balanceNotify.resend') }}
+                <span v-if="pe.countdown > 0" class="text-xs text-gray-500 dark:text-gray-400">{{ t('profile.balanceNotify.resend') }} ({{ pe.countdown }}s)</span>
+                <button v-else @click="sendCodeFor(pe)" :disabled="pe.sending || pe.verifying" class="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400">
+                  {{ t(pe.sending ? 'common.sending' : 'profile.balanceNotify.resend') }}
                 </button>
               </div>
             </div>
           </div>
 
           <!-- Add new email input (hidden when at limit) -->
-          <div v-if="canAddMore" class="flex gap-2">
+          <div v-if="canAddMore" class="flex flex-col gap-2 sm:flex-row">
             <input
+              ref="emailInput"
               v-model="newEmail"
               type="email"
-              class="input flex-1"
+              class="input min-w-0 sm:flex-1"
               :placeholder="t('profile.balanceNotify.emailPlaceholder')"
-              @keyup.enter="addPendingEmail"
+              @keydown.enter.prevent="addPendingEmail"
             />
             <button
               @click="addPendingEmail"
-              :disabled="!newEmail"
+              :disabled="!newEmail.trim()"
               class="btn btn-secondary whitespace-nowrap"
             >
-              {{ t('common.add') }}
+              {{ t('profile.balanceNotify.sendCode') }}
             </button>
           </div>
           <p v-else class="text-xs text-gray-400">
@@ -165,19 +169,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { userAPI } from '@/api'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import type { NotifyEmailEntry } from '@/types'
+import type { NotifyEmailEntry, User } from '@/types'
 
 const maxTotalEmails = 3
 
 interface PendingEmail {
   email: string
-  codeSent: boolean
   code: string
   sending: boolean
   verifying: boolean
@@ -208,6 +211,8 @@ const primaryEmailDisabled = computed(() => Boolean(primaryEmail.value) && email
   entry => entry.disabled && entry.email.trim().toLowerCase() === primaryEmail.value.toLowerCase()
 ))
 const pendingEmails = ref<PendingEmail[]>([])
+const emailInput = ref<HTMLInputElement | null>(null)
+const vFocus = { mounted: (el: HTMLInputElement) => el.focus() }
 const newEmail = ref('')
 const savingThreshold = ref(false)
 
@@ -260,20 +265,39 @@ const handleThresholdUpdate = async () => {
   }
 }
 
-async function handleEmailToggle(entry: NotifyEmailEntry) {
-  const newDisabled = !entry.disabled
-  try {
-    const updated = await userAPI.toggleNotifyEmail(entry.email, newDisabled)
-    authStore.user = updated
-    emailEntries.value = [...updated.balance_notify_extra_emails]
-  } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('common.error')))
-  }
+// The server reads and replaces the whole address list on each write.
+// Serialize changes from this card, including writes for different addresses.
+let emailWrites: Promise<unknown> = Promise.resolve()
+function updateEmailEntries(save: () => Promise<User>) {
+  const userId = authStore.user?.id
+  const request = emailWrites.then(async () => {
+    if (disposed || !userId || authStore.user?.id !== userId) return false
+    try {
+      const updated = await save()
+      if (disposed || updated.id !== userId || authStore.user?.id !== userId) return false
+      emailEntries.value = [...(updated.balance_notify_extra_emails ?? [])]
+      authStore.user.balance_notify_extra_emails = emailEntries.value
+      return true
+    } catch (err: unknown) {
+      if (!disposed) appStore.showError(extractApiErrorMessage(err, t('common.error')))
+      return false
+    }
+  })
+  emailWrites = request
+  return request
+}
+
+function handleEmailToggle(entry: NotifyEmailEntry) {
+  return updateEmailEntries(() => userAPI.toggleNotifyEmail(entry.email, !entry.disabled))
 }
 
 function addPendingEmail() {
   const email = newEmail.value.trim()
-  if (!email) return
+  if (!email || !canAddMore.value) return
+  if (!emailInput.value?.checkValidity() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    appStore.showError(t('common.invalidEmail'))
+    return
+  }
   // Check duplicates
   const isDuplicate = primaryEmail.value.toLowerCase() === email.toLowerCase()
     || emailEntries.value.some(e => e.email.trim().toLowerCase() === email.toLowerCase())
@@ -282,18 +306,26 @@ function addPendingEmail() {
     appStore.showError(t('profile.balanceNotify.emailDuplicate'))
     return
   }
-  pendingEmails.value.push({ email, codeSent: false, code: '', sending: false, verifying: false, countdown: 0, timer: null })
+  const pending = reactive<PendingEmail>({ email, code: '', sending: false, verifying: false, countdown: 0, timer: null })
+  pendingEmails.value.push(pending)
   newEmail.value = ''
+  void sendCodeFor(pending)
 }
 
-async function sendCodeFor(idx: number) {
-  const pe = pendingEmails.value[idx]
-  if (!pe) return
+function removePending(pe: PendingEmail) {
+  if (pe.timer) clearInterval(pe.timer)
+  pendingEmails.value = pendingEmails.value.filter(entry => entry !== pe)
+}
+
+async function sendCodeFor(pe: PendingEmail) {
+  if (pe.sending || pe.verifying || pe.countdown > 0) return
+  const previousCode = pe.code
   pe.sending = true
   try {
     await userAPI.sendNotifyEmailCode(pe.email)
     if (disposed || !pendingEmails.value.includes(pe)) return
-    pe.codeSent = true
+    // A successful resend replaces the old code. Keep any input typed while waiting.
+    if (pe.code === previousCode) pe.code = ''
     pe.countdown = 60
     pe.timer = setInterval(() => {
       pe.countdown--
@@ -304,40 +336,34 @@ async function sendCodeFor(idx: number) {
     }, 1000)
     appStore.showSuccess(t('profile.balanceNotify.codeSent'))
   } catch (err: unknown) {
+    if (disposed || !pendingEmails.value.includes(pe)) return
     appStore.showError(extractApiErrorMessage(err, t('common.error')))
   } finally {
     pe.sending = false
   }
 }
 
-async function verifyPending(idx: number) {
-  const pe = pendingEmails.value[idx]
-  if (!pe || !pe.code || pe.code.length !== 6) return
+function canVerify(pe: PendingEmail) {
+  return !pe.sending && !pe.verifying && /^\d{6}$/.test(pe.code)
+}
+
+function verifyEmail(email: string, code: string) {
+  return updateEmailEntries(() => userAPI.verifyNotifyEmail(email, code))
+}
+
+async function verifyPending(pe: PendingEmail) {
+  if (!canVerify(pe)) return
   pe.verifying = true
-  try {
-    await userAPI.verifyNotifyEmail(pe.email, pe.code)
-    if (pe.timer) clearInterval(pe.timer)
-    pendingEmails.value = pendingEmails.value.filter(entry => entry !== pe)
+  if (await verifyEmail(pe.email, pe.code)) {
+    removePending(pe)
     appStore.showSuccess(t('profile.balanceNotify.verifySuccess'))
-    const updated = await userAPI.getProfile()
-    authStore.user = updated
-    emailEntries.value = [...updated.balance_notify_extra_emails]
-  } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('common.error')))
-  } finally {
-    pe.verifying = false
   }
+  pe.verifying = false
 }
 
 const handleRemoveEmail = async (email: string) => {
-  try {
-    await userAPI.removeNotifyEmail(email)
+  if (await updateEmailEntries(() => userAPI.removeNotifyEmail(email))) {
     appStore.showSuccess(t('profile.balanceNotify.removeSuccess'))
-    const updated = await userAPI.getProfile()
-    authStore.user = updated
-    emailEntries.value = [...updated.balance_notify_extra_emails]
-  } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('common.error')))
   }
 }
 
@@ -369,19 +395,12 @@ async function sendCodeForSaved(email: string) {
 async function verifySavedEmail(email: string) {
   if (!verifyCode.value || verifyCode.value.length !== 6) return
   verifyingSaved.value = true
-  try {
-    await userAPI.verifyNotifyEmail(email, verifyCode.value)
+  if (await verifyEmail(email, verifyCode.value)) {
     verifyingEmail.value = ''
     verifyCode.value = ''
     if (verifyTimer) { clearInterval(verifyTimer); verifyTimer = null }
     appStore.showSuccess(t('profile.balanceNotify.verifySuccess'))
-    const updated = await userAPI.getProfile()
-    authStore.user = updated
-    emailEntries.value = [...updated.balance_notify_extra_emails]
-  } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('common.error')))
-  } finally {
-    verifyingSaved.value = false
   }
+  verifyingSaved.value = false
 }
 </script>

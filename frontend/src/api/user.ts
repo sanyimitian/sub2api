@@ -75,16 +75,18 @@ export async function sendNotifyEmailCode(email: string): Promise<void> {
  * @param email - Email address to add
  * @param code - Verification code
  */
-export async function verifyNotifyEmail(email: string, code: string): Promise<void> {
-  await apiClient.post('/user/notify-email/verify', { email, code })
+export async function verifyNotifyEmail(email: string, code: string): Promise<User> {
+  const { data } = await apiClient.post<User>('/user/notify-email/verify', { email, code })
+  return data
 }
 
 /**
  * Remove a notify email
  * @param email - Email address to remove
  */
-export async function removeNotifyEmail(email: string): Promise<void> {
-  await apiClient.delete('/user/notify-email', { data: { email } })
+export async function removeNotifyEmail(email: string): Promise<User> {
+  const { data } = await apiClient.delete<User>('/user/notify-email', { data: { email } })
+  return data
 }
 
 /**
