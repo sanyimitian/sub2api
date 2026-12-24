@@ -79,7 +79,8 @@
           </div>
           <FingerprintModelRow v-for="row in group.rows" :key="row.model" :row="row" :available="group.available" :disabled="disabled" :running="running" :timezone="state.timezone"
             @add="editor = { accountId: group.id, initial: $event }" @edit="editor = { accountId: group.id, plan: $event }"
-            @toggle="toggle" @remove="deleting = $event" @run="runOne" />
+            @toggle="toggle" @remove="deletingPlan = $event" @run="runOne"
+            @delete-model="deletingModel = { accountId: group.id, accountName: group.name, model: row.model }" />
         </div>
       </section>
       <footer class="space-y-2 text-xs leading-5 text-gray-500 dark:text-gray-400">
@@ -94,7 +95,14 @@
       </footer>
       <FingerprintPlans v-if="editor" v-bind="editor" :targets="visibleTargets" :plans="state.plans" :timezone="state.timezone"
         :disabled="disabled || (!!editor.manual && running)" @close="editor = null" @changed="saved" />
-      <ConfirmDialog v-if="deleting" show danger :title="label('deletePlan')" :message="label('confirmDelete', { account: deleting.account_name, model: deleting.model })" @cancel="deleting = null" @confirm="remove" />
+      <ConfirmDialog v-if="deletingPlan" show danger :title="label('deletePlan')" :message="label('confirmDelete', { account: deletingPlan.account_name, model: deletingPlan.model })" @cancel="deletingPlan = null" @confirm="removePlan" />
+      <ConfirmDialog v-if="deletingModel" show danger :title="label('deleteModel')" :message="label('confirmDeleteModel')"
+        :confirm-text="t('modelIdentification.confirmDelete')" @cancel="deletingModel = null" @confirm="removeModel">
+        <div class="space-y-1 break-all rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-900">
+          <p>{{ deletingModel.accountName }} · #{{ deletingModel.accountId }}</p>
+          <strong class="font-mono">{{ deletingModel.model }}</strong>
+        </div>
+      </ConfirmDialog>
       <ConfirmDialog v-if="batch" show :title="label('runAll')" :message="label('confirmAll', { name: batch.name, n: batch.rows.length }) + ' ' + label('cost', { n: batch.rows.length * 3 })" @cancel="batch = null" @confirm="runAll">
         <p class="break-all font-mono text-xs">{{ batch.rows.map(row => row.model).join(' · ') }}</p>
         <p v-if="batch.rows.length > 50" class="text-red-600">{{ label('limit') }}</p>
@@ -126,7 +134,8 @@ const groups = computed(() => groupFingerprints(state.value, targets.value).filt
 const total = computed(() => groups.value.reduce((sum, group) => sum + group.rows.length, 0))
 const expanded = ref<Record<number, boolean>>({})
 const editor = ref<{ accountId: number; initial?: FingerprintModel; plan?: FingerprintPlan; manual?: boolean } | null>(null)
-const deleting = ref<FingerprintPlan | null>(null)
+const deletingPlan = ref<FingerprintPlan | null>(null)
+const deletingModel = ref<{ accountId: number; accountName: string; model: string } | null>(null)
 const batch = ref<FingerprintGroup | null>(null)
 const error = ref('')
 const loading = ref(false)
@@ -224,10 +233,23 @@ function toggle(plan: FingerprintPlan, enabled: boolean) {
   return perform(() => fingerprints.updatePlan(plan.id, { account_id, model, expected, cron_expression, enabled }), 'planFailed')
 }
 
-function remove() {
-  const id = deleting.value?.id
-  deleting.value = null
+function removePlan() {
+  const id = deletingPlan.value?.id
+  deletingPlan.value = null
   if (id) return perform(() => fingerprints.deletePlan(id), 'deleteFailed')
+}
+
+function removeModel() {
+  const target = deletingModel.value
+  deletingModel.value = null
+  if (!target) return
+  const { accountId, model } = target
+  return perform(async () => {
+    await fingerprints.deleteModel(accountId, model)
+    const keep = (item: { account_id: number; model: string }) => item.account_id !== accountId || item.model !== model
+    state.value.plans = state.value.plans.filter(keep)
+    state.value.history = state.value.history.filter(keep)
+  }, 'deleteFailed')
 }
 
 onMounted(load)
@@ -241,7 +263,7 @@ onBeforeUnmount(() => {
 .fp-page { container-type: inline-size; }
 .fp-page .fp-grid {
   display: grid;
-  grid-template-columns: 1.35fr 0.95fr 1.85fr 1.1fr 1.15fr 0.9fr;
+  grid-template-columns: 1.35fr 0.95fr 1.85fr 1.1fr 1.15fr minmax(8.5rem, 0.9fr);
   align-items: center;
   gap: 0.85rem;
   padding-inline: 1.1rem;

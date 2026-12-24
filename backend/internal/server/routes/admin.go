@@ -138,6 +138,7 @@ func RegisterAdminRoutes(
 		admin.GET("/model-fingerprints/runs", fingerprints.State)
 		admin.POST("/model-fingerprints/runs", fingerprints.Start)
 		admin.POST("/model-fingerprints/runs/:id/cancel", fingerprints.Cancel)
+		admin.DELETE("/model-fingerprints/models", fingerprints.DeleteModel)
 		admin.POST("/model-fingerprints/plans", fingerprints.SavePlan)
 		admin.PUT("/model-fingerprints/plans/:id", fingerprints.SavePlan)
 		admin.DELETE("/model-fingerprints/plans/:id", fingerprints.DeletePlan)

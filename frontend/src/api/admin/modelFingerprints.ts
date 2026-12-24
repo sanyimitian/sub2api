@@ -70,6 +70,7 @@ export const fingerprints = {
   updatePlan: async (id: number, plan: FingerprintPlanInput) =>
     (await apiClient.put<FingerprintPlan>(base + '/plans/' + id, plan)).data,
   deletePlan: (id: number) => apiClient.delete(base + '/plans/' + id),
+  deleteModel: (account_id: number, model: string) => apiClient.delete(base + '/models', { params: { account_id, model } }),
   runPlan: async (id: number) => (await apiClient.post<FingerprintRun>(base + '/plans/' + id + '/run')).data,
   start: async (account_id: number, models: FingerprintModel[]) =>
     (await apiClient.post<FingerprintRun>(base + '/runs', { account_id, models })).data,

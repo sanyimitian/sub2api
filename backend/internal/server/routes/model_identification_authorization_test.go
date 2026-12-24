@@ -152,6 +152,7 @@ func TestModelIdentificationRealAuthenticationBoundaries(t *testing.T) {
 		{"GET", "/api/v1/admin/model-fingerprints/runs"},
 		{"POST", "/api/v1/admin/model-fingerprints/runs"},
 		{"POST", "/api/v1/admin/model-fingerprints/runs/old/cancel"},
+		{"DELETE", "/api/v1/admin/model-fingerprints/models?account_id=1&model=alias"},
 		{"POST", "/api/v1/admin/model-fingerprints/plans"},
 		{"PUT", "/api/v1/admin/model-fingerprints/plans/1"},
 		{"DELETE", "/api/v1/admin/model-fingerprints/plans/1"},

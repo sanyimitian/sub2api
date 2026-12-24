@@ -10,6 +10,8 @@ import (
 
 const FingerprintRunTimeout = 10 * time.Minute
 
+var ErrFingerprintPlanRunning = errors.New("fingerprint plan is running")
+
 type FingerprintPlan struct {
 	ID             int64      `json:"id"`
 	AccountID      int64      `json:"account_id"`
@@ -127,6 +129,29 @@ func (plans *FingerprintPlans) Delete(ctx context.Context, id int64) error {
 	var deleted int64
 	return plans.db.QueryRowContext(ctx, `DELETE FROM model_fingerprint_plans
 		WHERE id=$1 AND (running_until IS NULL OR running_until<=NOW()) RETURNING id`, id).Scan(&deleted)
+}
+
+// DeleteModel keeps the schedule deletion reversible until the history file is saved.
+// Manual checks may have history without ever having a schedule.
+func (plans *FingerprintPlans) DeleteModel(ctx context.Context, accountID int64, model string, deleteHistory func() error) error {
+	tx, err := plans.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var running bool
+	err = tx.QueryRowContext(ctx, `DELETE FROM model_fingerprint_plans
+		WHERE account_id=$1 AND model=$2 RETURNING COALESCE(running_until > NOW(), false)`, accountID, model).Scan(&running)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if running {
+		return ErrFingerprintPlanRunning
+	}
+	if err := deleteHistory(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (plans *FingerprintPlans) HasDue(ctx context.Context) (bool, error) {

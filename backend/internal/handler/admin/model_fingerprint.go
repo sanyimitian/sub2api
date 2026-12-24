@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,7 @@ type FingerprintHandler struct {
 	dir       string
 	mu        sync.Mutex
 	current   *service.FingerprintRun
+	pending   []service.FingerprintRun
 	cancel    context.CancelFunc
 	history   []service.FingerprintRun
 	unsaved   bool
@@ -112,18 +114,23 @@ func (handler *FingerprintHandler) trimHistory() {
 }
 
 func (handler *FingerprintHandler) saveHistory() {
+	err := handler.writeHistory(handler.history)
+	handler.unsaved = err != nil
+	if err != nil {
+		slog.Error("failed to save fingerprint history", "error", err)
+	}
+}
+
+func (handler *FingerprintHandler) writeHistory(history []service.FingerprintRun) error {
 	path := filepath.Join(handler.dir, "history.json")
-	data, err := json.Marshal(handler.history)
+	data, err := json.Marshal(history)
 	if err == nil {
 		err = os.WriteFile(path+".tmp", data, 0600)
 	}
 	if err == nil {
 		err = os.Rename(path+".tmp", path)
 	}
-	handler.unsaved = err != nil
-	if err != nil {
-		slog.Error("failed to save fingerprint history", "error", err)
-	}
+	return err
 }
 
 func (handler *FingerprintHandler) State(c *gin.Context) {
@@ -258,12 +265,12 @@ func (handler *FingerprintHandler) launch(parent context.Context, account *servi
 func (handler *FingerprintHandler) begin(run service.FingerprintRun, account *service.Account, plan service.FingerprintPlan, release func(), pending []service.FingerprintRun) {
 	run.StartedAt, run.Status, run.Remaining = time.Now(), "running", len(pending)
 	ctx, cancel := context.WithTimeout(context.Background(), service.FingerprintRunTimeout)
-	handler.current, handler.cancel = &run, cancel
+	handler.current, handler.cancel, handler.pending = &run, cancel, pending
 	handler.workers.Add(1)
-	go handler.execute(ctx, account, run, plan, release, pending)
+	go handler.execute(ctx, account, run, plan, release)
 }
 
-func (handler *FingerprintHandler) execute(ctx context.Context, account *service.Account, run service.FingerprintRun, plan service.FingerprintPlan, release func(), pending []service.FingerprintRun) {
+func (handler *FingerprintHandler) execute(ctx context.Context, account *service.Account, run service.FingerprintRun, plan service.FingerprintPlan, release func()) {
 	defer handler.workers.Done()
 	defer func() {
 		if recover() != nil {
@@ -277,7 +284,8 @@ func (handler *FingerprintHandler) execute(ctx context.Context, account *service
 		}
 		cancelled := ctx.Err() == context.Canceled
 		handler.cancel()
-		handler.current, handler.cancel = nil, nil
+		pending := handler.pending
+		handler.current, handler.cancel, handler.pending = nil, nil, nil
 		run.Remaining = 0
 		run.DurationMS = time.Since(run.StartedAt).Milliseconds()
 		handler.history = append([]service.FingerprintRun{run}, handler.history...)
@@ -417,6 +425,83 @@ func (handler *FingerprintHandler) DeletePlan(c *gin.Context) {
 	} else {
 		response.Success(c, gin.H{"deleted": true})
 	}
+}
+
+func (handler *FingerprintHandler) DeleteModel(c *gin.Context) {
+	var input struct {
+		AccountID int64  `form:"account_id" binding:"required,gt=0"`
+		Model     string `form:"model" binding:"required,max=200"`
+	}
+	if c.ShouldBindQuery(&input) != nil || strings.TrimSpace(input.Model) == "" || strings.Contains(input.Model, "*") {
+		response.BadRequest(c, "Invalid account or model")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	err := handler.deleteModel(ctx, input.AccountID, strings.TrimSpace(input.Model))
+	if errors.Is(err, errFingerprintBusy) || errors.Is(err, service.ErrFingerprintPlanRunning) {
+		response.Error(c, http.StatusConflict, "Fingerprint check is running")
+	} else if err != nil {
+		slog.Error("cannot delete fingerprint model", "account_id", input.AccountID, "error", err)
+		response.InternalError(c, "Cannot delete fingerprint model")
+	} else {
+		response.Success(c, gin.H{"deleted": true})
+	}
+}
+
+func (handler *FingerprintHandler) deleteModel(ctx context.Context, accountID int64, model string) error {
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	matches := func(run service.FingerprintRun) bool {
+		return run.AccountID == accountID && run.Model == model
+	}
+	if handler.stopping || (handler.current != nil && matches(*handler.current)) {
+		return errFingerprintBusy
+	}
+	// A local batch already holds the runner lease. Otherwise take it before
+	// reloading history so another worker cannot write back a stale copy.
+	if handler.current == nil {
+		release, ok := handler.plans.Reserve(ctx, uuid.NewString(), 0)
+		if !ok {
+			return errFingerprintBusy
+		}
+		defer release()
+		if !handler.unsaved {
+			handler.history = nil
+		}
+	}
+	if err := handler.loadHistory(); err != nil {
+		return err
+	}
+	if handler.unsaved {
+		return errors.New("fingerprint storage is unavailable")
+	}
+
+	kept := slices.DeleteFunc(slices.Clone(handler.history), matches)
+	written := false
+	err := handler.plans.DeleteModel(ctx, accountID, model, func() error {
+		if len(kept) == len(handler.history) {
+			return nil
+		}
+		if err := handler.writeHistory(kept); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	})
+	if err != nil {
+		if written {
+			// Commit failed after the file was replaced. Restore the previous history.
+			handler.saveHistory()
+		}
+		return err
+	}
+	handler.history = kept
+	if handler.current != nil {
+		handler.pending = slices.DeleteFunc(handler.pending, matches)
+		handler.current.Remaining = len(handler.pending)
+	}
+	return nil
 }
 
 func (handler *FingerprintHandler) RunPlan(c *gin.Context) {

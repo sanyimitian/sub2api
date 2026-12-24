@@ -15,6 +15,8 @@ export default {
     editPlan: '编辑定时任务',
     deletePlan: '删除定时任务',
     confirmDelete: '确定删除「{account} · {model}」的定时任务吗？已有检测记录会保留。',
+    deleteModel: '删除模型指纹',
+    confirmDeleteModel: '确定删除该账号下此模型的定时任务和全部指纹检测记录吗？删除后无法恢复。',
     chooseFirst: '点击“新增定时任务”或“手动检测”，选择账号和模型。',
     schedulesHelp: '按服务器时区 {zone} 执行。关闭页面后仍会自动检测，多项任务到期时依次执行。',
     firstRun: '保存时不会立即检测。仅在账号可调度时自动发送请求。',

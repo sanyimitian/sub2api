@@ -55,6 +55,8 @@
         <button class="fp-link flex items-center gap-0.5" :aria-expanded="expanded" @click="expanded = !expanded">
           {{ label('details') }}<Icon name="chevronDown" size="xs" :class="{ 'rotate-180': expanded }" />
         </button>
+        <button class="font-medium text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
+          :disabled="disabled || row.status === 'running'" @click="emit('deleteModel')">{{ t('common.delete') }}</button>
       </div>
     </div>
     <div v-if="expanded" class="space-y-3 bg-gray-50 px-4 py-4 dark:bg-dark-900/60">
@@ -65,7 +67,7 @@
           {{ t(plan.enabled ? 'admin.intelligenceStatus.enabled' : 'admin.intelligenceStatus.disabled') }}
         </label>
         <button v-if="available" class="fp-link" :disabled="disabled || plan.running" @click="emit('edit', plan)">{{ t('common.edit') }}</button>
-        <button class="text-red-600 disabled:opacity-50 dark:text-red-400" :disabled="disabled || plan.running" @click="emit('remove', plan)">{{ t('common.delete') }}</button>
+        <button class="text-red-600 disabled:opacity-50 dark:text-red-400" :disabled="disabled || plan.running" @click="emit('remove', plan)">{{ label('deletePlan') }}</button>
       </div>
       <div v-if="selected" class="grid gap-4 md:grid-cols-2">
         <div class="min-w-0 space-y-1.5 break-all">
@@ -108,6 +110,7 @@ const emit = defineEmits<{
   run: [row: FingerprintRow]
   edit: [plan: FingerprintPlan]
   remove: [plan: FingerprintPlan]
+  deleteModel: []
   toggle: [plan: FingerprintPlan, enabled: boolean]
 }>()
 const { t, locale } = useI18n()

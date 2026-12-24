@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -132,6 +133,117 @@ func (lease *fingerprintLease) ReleaseLeaderLock(_ context.Context, _, owner str
 		lease.owner = ""
 	}
 	return nil
+}
+
+func TestFingerprintDeleteModel(t *testing.T) {
+	const path = "/models?account_id=42&model=vendor%2Falias%2B1"
+	for _, test := range []struct {
+		name   string
+		status int
+	}{
+		{"schedule and history", 200},
+		{"history only", 200},
+		{"schedule only", 200},
+		{"queued", 200},
+		{"active", 409},
+		{"peer", 409},
+		{"running schedule", 409},
+		{"write failure", 500},
+		{"commit failure", 500},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			lease := &fingerprintLease{}
+			h := FingerprintHandler{plans: service.NewFingerprintPlans(db, lease), dir: t.TempDir()}
+			target := service.FingerprintRun{AccountID: 42, Model: "vendor/alias+1", StartedAt: time.Now().UTC()}
+			scheduled := target
+			scheduled.PlanID, scheduled.Scheduled, scheduled.Expected = 7, true, "previous"
+			otherModel, otherAccount := target, target
+			otherModel.Model = "other"
+			otherAccount.AccountID = 43
+			keep := []service.FingerprintRun{otherModel, otherAccount}
+			h.history = []service.FingerprintRun{scheduled, otherModel, target, otherAccount}
+			if test.name == "schedule only" {
+				h.history = nil
+			} else {
+				h.saveHistory()
+				require.False(t, h.unsaved)
+			}
+			before := h.history
+			switch test.name {
+			case "active":
+				h.current = &target
+			case "peer":
+				lease.owner = "peer"
+			case "queued":
+				lease.owner = "local"
+				h.current = &service.FingerprintRun{AccountID: 42, Model: "first", Remaining: 2}
+				h.pending = []service.FingerprintRun{target, otherModel}
+			case "write failure":
+				require.NoError(t, os.Mkdir(filepath.Join(h.dir, "history.json.tmp"), 0700))
+			}
+			if test.name != "active" && test.name != "peer" {
+				mock.ExpectBegin()
+				rows := sqlmock.NewRows([]string{"running"})
+				if test.name != "history only" {
+					rows.AddRow(test.name == "running schedule")
+				}
+				mock.ExpectQuery(`DELETE FROM model_fingerprint_plans WHERE account_id=\$1 AND model=\$2 RETURNING`).
+					WithArgs(target.AccountID, target.Model).WillReturnRows(rows)
+				switch test.name {
+				case "running schedule", "write failure":
+					mock.ExpectRollback()
+				case "commit failure":
+					mock.ExpectCommit().WillReturnError(errors.New("commit failed"))
+				default:
+					mock.ExpectCommit()
+				}
+			}
+			router := gin.New()
+			router.DELETE("/models", h.DeleteModel)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest("DELETE", path, nil))
+			require.Equal(t, test.status, rec.Code, rec.Body.String())
+			require.NoError(t, mock.ExpectationsWereMet())
+			reloaded := FingerprintHandler{dir: h.dir}
+			require.NoError(t, reloaded.loadHistory())
+			switch {
+			case test.status != 200:
+				require.Equal(t, before, reloaded.history)
+			case test.name == "schedule only":
+				require.Empty(t, reloaded.history)
+			default:
+				require.Equal(t, keep, reloaded.history)
+			}
+			require.Equal(t, reloaded.history, h.history)
+			switch test.name {
+			case "queued":
+				require.Equal(t, "local", lease.owner)
+				require.Equal(t, 1, h.current.Remaining)
+				require.Equal(t, []service.FingerprintRun{otherModel}, h.pending)
+			case "peer":
+				require.Equal(t, "peer", lease.owner)
+			default:
+				require.Empty(t, lease.owner)
+			}
+		})
+	}
+}
+
+func TestFingerprintDeleteModelRequiresExactTarget(t *testing.T) {
+	handler := FingerprintHandler{}
+	router := gin.New()
+	router.DELETE("/models", handler.DeleteModel)
+	for _, query := range []string{
+		"account_id=0&model=alias", "model=alias", "account_id=42", "account_id=42&model=+",
+		"account_id=42&model=gpt-*", "account_id=42&model=" + strings.Repeat("a", 201),
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("DELETE", "/models?"+query, nil))
+		require.Equal(t, 400, rec.Code, query)
+	}
 }
 
 func TestFingerprintDuePlanRechecksAccountAndAdvancesAfterFailure(t *testing.T) {

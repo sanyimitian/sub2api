@@ -6,7 +6,7 @@ import { fingerprints, type FingerprintPlan, type FingerprintRun, type Fingerpri
 vi.mock('@/api/admin/modelFingerprints', () => ({
   fingerprints: {
     targets: vi.fn(), start: vi.fn(), state: vi.fn(), cancel: vi.fn(),
-    createPlans: vi.fn(), updatePlan: vi.fn(), deletePlan: vi.fn(), runPlan: vi.fn()
+    createPlans: vi.fn(), updatePlan: vi.fn(), deletePlan: vi.fn(), deleteModel: vi.fn(), runPlan: vi.fn()
   }
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }) }))
@@ -170,10 +170,60 @@ describe('admin fingerprints', () => {
     await click('fingerprint.retry')
     expect(fingerprints.runPlan).toHaveBeenCalledWith(3)
     expect(fingerprints.start).not.toHaveBeenCalled()
-    await click('common.delete')
+    await click('fingerprint.deletePlan')
     expect(fingerprints.deletePlan).not.toHaveBeenCalled()
     await click('common.confirm')
     expect(fingerprints.deletePlan).toHaveBeenCalledWith(3)
+    expect(fingerprints.deleteModel).not.toHaveBeenCalled()
+  })
+
+  it('confirms row deletion with the account and requested model, and preserves other rows', async () => {
+    const others = [{ ...run, id: 'other-model', model: 'second' }, { ...run, id: 'other-account', account_id: 19 }]
+    const { wrapper, click } = await setup({ plans: [plan], history: [run, ...others] })
+    const remove = () => wrapper.get('[data-account="12"] [data-model="alias"]').findAll('button')
+      .find(button => button.text() === 'common.delete')!.trigger('click')
+    await remove()
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('fingerprint.confirmDeleteModel')
+    expect(dialog.text()).toContain('Source A · #12')
+    expect(dialog.text()).toContain('alias')
+    expect(fingerprints.deleteModel).not.toHaveBeenCalled()
+    await click('common.cancel')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(fingerprints.deleteModel).not.toHaveBeenCalled()
+    await remove()
+    vi.mocked(fingerprints.state).mockResolvedValue({ ...empty, history: others })
+    await click('modelIdentification.confirmDelete')
+    expect(fingerprints.deleteModel).toHaveBeenCalledTimes(1)
+    expect(fingerprints.deleteModel).toHaveBeenCalledWith(12, 'alias')
+    expect(fingerprints.deletePlan).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-account="12"] [data-model="alias"]').exists()).toBe(false)
+    expect(wrapper.get('[data-account="12"] article').attributes('data-model')).toBe('second')
+    await wrapper.get('[data-account="19"] header button').trigger('click')
+    expect(wrapper.get('[data-account="19"] article').attributes('data-model')).toBe('alias')
+  })
+
+  it('deletes a failed check without a schedule and removes the empty group only on success', async () => {
+    const { wrapper, click } = await setup({ history: [{ ...run, status: 'failed', http_status: 502 }] })
+    vi.mocked(fingerprints.deleteModel).mockRejectedValueOnce(new Error('busy'))
+    await click('common.delete')
+    await click('modelIdentification.confirmDelete')
+    expect(wrapper.get('[role="alert"]').text()).toContain('fingerprint.deleteFailed')
+    expect(wrapper.get('article').attributes('data-model')).toBe('alias')
+    await click('common.delete')
+    vi.mocked(fingerprints.state).mockResolvedValue(empty)
+    await click('modelIdentification.confirmDelete')
+    expect(fingerprints.deleteModel).toHaveBeenLastCalledWith(12, 'alias')
+    expect(wrapper.find('section').exists()).toBe(false)
+    expect(wrapper.text()).toContain('fingerprint.empty')
+  })
+
+  it('blocks deletion of the current check but allows deletion of other models', async () => {
+    const { wrapper } = await setup({ current: { ...run, status: 'running' }, history: [{ ...run, model: 'second' }] })
+    const button = (model: string) => wrapper.get(`[data-model="${model}"]`).findAll('button')
+      .find(item => item.text() === 'common.delete')!
+    expect(button('alias').attributes('disabled')).toBeDefined()
+    expect(button('second').attributes('disabled')).toBeUndefined()
   })
 
   it('confirms one batch for one account and cancels its active run', async () => {
