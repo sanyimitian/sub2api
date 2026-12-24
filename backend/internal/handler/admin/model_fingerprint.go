@@ -316,10 +316,7 @@ func (handler *FingerprintHandler) execute(ctx context.Context, account *service
 			run.Status, run.Reason = "failed", "account"
 			return
 		}
-		if run.Scheduled && !account.IsSchedulable() {
-			run.Status, run.Reason = "failed", "unschedulable"
-			return
-		}
+		// Fingerprint plans target an account directly, independently of gateway scheduling.
 		run.AccountName, run.UpstreamModel = account.Name, account.GetMappedModel(run.Model)
 	}
 	handler.accounts.accountTestService.RunFingerprint(ctx, account, &run, filepath.Join(handler.dir, "data.bin"), func(done int) {

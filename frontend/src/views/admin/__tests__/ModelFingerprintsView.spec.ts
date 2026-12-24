@@ -86,6 +86,16 @@ describe('admin fingerprints', () => {
     expect(wrapper.get<HTMLButtonElement>('[data-testid="add-plan"]').element.disabled).toBe(true)
   })
 
+  it('keeps legacy skipped runs without showing the old scheduling warning', async () => {
+    const { wrapper, click } = await setup({ history: [
+      { ...run, status: 'failed', scheduled: true, reason: 'unschedulable', completed: 0, candidates: undefined }
+    ] })
+    expect(wrapper.get('.fp-match').text()).toBe('—')
+    await click('fingerprint.details')
+    expect(wrapper.get('article select').text()).toContain('fingerprint.scheduled')
+    expect(wrapper.get('article').text()).not.toContain('fingerprint.reason.unschedulable')
+  })
+
   it('shows upstream HTTP errors before expanding, and keeps scoring failures distinct', async () => {
     const failed: FingerprintRun = { ...run, status: 'failed', candidates: undefined, completed: 0, reason: 'upstream', http_status: 502 }
     const { wrapper, click } = await setup({ history: [

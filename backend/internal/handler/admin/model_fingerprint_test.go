@@ -246,21 +246,25 @@ func TestFingerprintDeleteModelRequiresExactTarget(t *testing.T) {
 	}
 }
 
-func TestFingerprintDuePlanRechecksAccountAndAdvancesAfterFailure(t *testing.T) {
+func TestFingerprintDuePlanRunsWithAccountSchedulingOffAndAdvancesAfterFailure(t *testing.T) {
 	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic} {
-		t.Run(platform, func(t *testing.T) { testFingerprintDuePlan(t, platform) })
+		for _, status := range []string{service.StatusActive, "inactive", service.StatusDisabled} {
+			t.Run(platform+"/"+status, func(t *testing.T) { testFingerprintDuePlan(t, platform, status) })
+		}
 	}
 }
 
-func testFingerprintDuePlan(t *testing.T, platform string) {
+func testFingerprintDuePlan(t *testing.T, platform, status string) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 	lease := &fingerprintLease{owner: "peer"}
 	accounts := &availableModelsAdminService{account: service.Account{
-		ID: 42, Type: service.AccountTypeAPIKey, Platform: platform, Status: service.StatusDisabled,
+		ID: 42, Type: service.AccountTypeAPIKey, Platform: platform, Status: status, Schedulable: false,
+		Credentials: map[string]any{"model_mapping": map[string]any{"alias": "upstream-model"}},
 	}}
-	handler := FingerprintHandler{accounts: &AccountHandler{adminService: accounts}, plans: service.NewFingerprintPlans(db, lease), dir: t.TempDir()}
+	handler := FingerprintHandler{accounts: &AccountHandler{adminService: accounts, accountTestService: &service.AccountTestService{}},
+		plans: service.NewFingerprintPlans(db, lease), dir: t.TempDir()}
 	due := func(value bool) {
 		mock.ExpectQuery("SELECT EXISTS").WillReturnRows(sqlmock.NewRows([]string{"due"}).AddRow(value))
 	}
@@ -284,7 +288,9 @@ func testFingerprintDuePlan(t *testing.T, platform string) {
 	require.True(t, handler.history[0].Scheduled)
 	require.Equal(t, platform, handler.history[0].Platform)
 	require.EqualValues(t, 7, handler.history[0].PlanID)
-	require.Equal(t, "unschedulable", handler.history[0].Reason)
+	require.Equal(t, "upstream-model", handler.history[0].UpstreamModel)
+	// The empty test service stops at configuration validation, before loading the reference bank.
+	require.Equal(t, "account", handler.history[0].Reason)
 	require.NoError(t, mock.ExpectationsWereMet())
 	handler.StopScheduler()
 	_, err = handler.launch(context.Background(), nil, service.FingerprintRun{Scheduled: true})

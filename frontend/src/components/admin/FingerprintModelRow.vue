@@ -26,8 +26,8 @@
           </div>
         </template>
         <span v-else-if="row.previousExpectation" class="text-gray-500 dark:text-gray-400">{{ label('changedExpected') }}</span>
-        <template v-else-if="latest?.reason">
-          <p>{{ reasonText(latest) }}</p>
+        <template v-else-if="latestReason">
+          <p>{{ latestReason }}</p>
           <p v-if="latest.status === 'failed'" class="mt-1 text-gray-500 dark:text-gray-400">{{ label('current', { n: latest.completed }) }}</p>
         </template>
         <span v-else class="text-gray-500">—</span>
@@ -80,7 +80,7 @@
           <p>{{ label('expected') }} · {{ selected.expected }} <span v-if="selected.candidates?.length"> · {{ label('rank') }} {{ selected.expected_rank ? '#' + selected.expected_rank : label('unavailable') }}</span></p>
           <p>{{ label('current', { n: selected.completed }) }} · {{ label('duration', { seconds: (selected.duration_ms / 1000).toFixed(1) }) }}</p>
           <p v-if="selected.bank">{{ label('bank') }} · {{ date(selected.bank) }}</p>
-          <p v-if="selected.reason" :class="'fp-' + selected.status">{{ reasonText(selected) }}</p>
+          <p v-if="selectedReason" :class="'fp-' + selected.status">{{ selectedReason }}</p>
         </div>
         <ol v-if="selected.candidates?.length" class="space-y-1.5" :aria-label="label('ranked')">
           <li v-for="(candidate, index) in selected.candidates" :key="candidate.model" class="relative flex items-center justify-between gap-2 overflow-hidden rounded bg-white px-2 py-1.5 font-mono dark:bg-dark-700">
@@ -127,6 +127,8 @@ const latest = computed(() => props.row.runs[0])
 const best = computed(() => props.row.previousExpectation ? undefined : latest.value?.candidates?.[0])
 const recent = computed(() => props.row.runs.slice(0, 12).reverse())
 const selected = computed(() => props.row.runs.find(run => run.id === selectedId.value) ?? latest.value)
+const latestReason = computed(() => reasonText(latest.value))
+const selectedReason = computed(() => reasonText(selected.value))
 const schedule = computed(() => {
   const expression = plan.value?.cron_expression || ''
   const match = expression.match(/^@every\s+(\d+)(m|h)$/)
@@ -138,7 +140,9 @@ const schedule = computed(() => {
   })
 })
 
-function reasonText(run: FingerprintRun) {
+function reasonText(run?: FingerprintRun) {
+  // Older scheduled runs may still carry the retired scheduling warning.
+  if (!run?.reason || run.reason === 'unschedulable') return ''
   const status = run.http_status
   let reason = run.reason
   if (reason === 'upstream' && status) {
